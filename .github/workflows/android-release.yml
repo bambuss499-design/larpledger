@@ -238,7 +238,11 @@ jobs:
       - name: Build workspace libraries (bundle prerequisite)
         run: |
           set -o pipefail
-          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+          # build-lib-deps = dependsOn ^build for live-mobile: the exact
+          # workspace closure Metro needs, which the filtered install covers
+          # (a blanket @ledgerhq/* build pulls packages outside that closure
+          # whose dependencies are not installed).
+          pnpm exec nx run live-mobile:build-lib-deps 2>&1 | tee /tmp/buildlibs.log \
             || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
 
       # The release buildType has no signingConfig, so the stock
@@ -328,7 +332,8 @@ jobs:
       - name: Build workspace libraries (bundle prerequisite)
         run: |
           set -o pipefail
-          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+          # Same ^build closure as the stock job (see signed-release-apk).
+          pnpm exec nx run live-mobile:build-lib-deps 2>&1 | tee /tmp/buildlibs.log \
             || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
 
       - name: Download signed release APK (phase 1 target)
