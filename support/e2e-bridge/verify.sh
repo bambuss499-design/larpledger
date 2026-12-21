@@ -13,8 +13,8 @@ set -euo pipefail
 
 PKG=com.ledger.live
 UI=/tmp/ui.xml
-MODE="${1:?usage: verify.sh phase1|phase2 <apk>}"
-APK="${2:?usage: verify.sh phase1|phase2 <apk>}"
+MODE="${1:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
+APK="${2:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
 
 log() { echo "[verify:$MODE] $*"; }
 fail() {
@@ -23,6 +23,26 @@ fail() {
   adb pull /sdcard/ui-fail.xml "/tmp/ui-${MODE}-fail.xml" >/dev/null 2>&1 || true
   exit 1
 }
+
+# Builds produce per-ABI APKs (universalApk false); the emulator is x86_64, so
+# when given a directory pick the APK that actually ships x86_64 native libs.
+resolve_apk() {
+  local p="$1" a
+  if [ -d "$p" ]; then
+    while IFS= read -r a; do
+      if unzip -l "$a" 2>/dev/null | grep -q 'lib/x86_64/'; then
+        printf '%s' "$a"
+        return 0
+      fi
+    done < <(find "$p" -name '*.apk')
+    find "$p" -name '*.apk' | head -1
+  else
+    printf '%s' "$p"
+  fi
+}
+APK="$(resolve_apk "$APK")"
+[ -n "$APK" ] && [ -f "$APK" ] || fail "no APK found"
+log "target APK: $APK"
 
 dump() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -75,6 +95,20 @@ no_forbidden_words() {
 
 node_line() { # <regex over a whole <node …> tag> → first matching node tag
   grep -oE '<node[^>]*>' "$UI" | grep -E "$1" | head -1 || true
+}
+
+node_line_last() { # last match — modal windows are dumped after the activity
+  grep -oE '<node[^>]*>' "$UI" | grep -E "$1" | tail -1 || true
+}
+
+chip_selected() { # <ticker> — the chip node itself carries text + selected
+  grep -oE '<node[^>]*>' "$UI" \
+    | grep -F "text=\"$1\"" | grep -F 'selected="true"' | grep -q .
+}
+
+bounds_of_node() { # <node tag string> → "x1 y1 x2 y2"
+  printf '%s' "$1" | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' \
+    | grep -oE '[0-9]+' | tr '\n' ' '
 }
 
 bounds_of() { # <node regex> → "x1 y1 x2 y2"
@@ -195,14 +229,32 @@ long_press_center
 wait_sheet_open
 no_forbidden_words
 
-# Countervalue chip: switch USD -> EUR and check the selected state.
+# Countervalue chip: switch USD -> EUR and check the selected state. The
+# portfolio behind the modal may also print "EUR", so tap the LAST matching
+# node (modal window) and assert on the node that carries both attributes.
 dump
-if node_line 'text="EUR"' | grep -q 'selected="true"'; then
+if chip_selected "EUR"; then
   log "EUR already selected (unexpected default); continuing"
 else
-  tap_node 'text="EUR"'
-  dump
-  node_line 'text="EUR"' | grep -q 'selected="true"' || fail "EUR chip did not become selected"
+  # Tap EUR candidates in the lower half (the bottom-sheet chip row) until the
+  # chip flips to selected — robust to window/dump ordering.
+  screen_wh
+  tapped=0
+  while IFS= read -r chip_node; do
+    [ -n "$chip_node" ] || continue
+    b="$(bounds_of_node "$chip_node")"
+    read -r x1 y1 x2 y2 <<<"$b"
+    cy=$(((y1 + y2) / 2))
+    [ "$cy" -gt $((H / 2)) ] || continue
+    log "tap EUR candidate at $(( (x1 + x2) / 2 )),$cy"
+    adb shell input tap "$(( (x1 + x2) / 2 ))" "$cy"
+    tapped=1
+    sleep 2
+    dump
+    chip_selected "EUR" && break
+  done < <(grep -oE '<node[^>]*>' "$UI" | grep -F 'text="EUR"')
+  [ "$tapped" = 1 ] || fail "no EUR chip node in the lower half of the dump"
+  chip_selected "EUR" || fail "EUR chip did not become selected"
   log "EUR chip selected"
 fi
 close_sheet
@@ -214,7 +266,7 @@ boot_to_portfolio
 long_press_center
 wait_sheet_open
 dump
-node_line 'text="EUR"' | grep -q 'selected="true"' || fail "EUR chip selection lost after relaunch"
+chip_selected "EUR" || fail "EUR chip selection lost after relaunch"
 log "EUR chip persisted across relaunch"
 check_gates_and_language
 close_sheet
