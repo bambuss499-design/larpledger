@@ -80,7 +80,7 @@ wait_for() { # <grep -E regex over visible strings> <timeout s>
     fi
     sleep 3
   done
-  fail "timeout after ${t}s waiting for /$re/"
+  fail "timeout after ${t}s waiting for /$re/; visible: $(visible_strings | head -40 | tr '\n' '|')"
 }
 
 wait_absent() { # <regex> — passes once the text is gone (navigation settle)
@@ -93,7 +93,7 @@ wait_absent() { # <regex> — passes once the text is gone (navigation settle)
     fi
     sleep 3
   done
-  fail "still visible after ${t}s: /$re/"
+  fail "still visible after ${t}s: /$re/; visible: $(visible_strings | head -40 | tr '\n' '|')"
 }
 
 absent() { # <regex> — must NOT be visible
@@ -177,7 +177,7 @@ wait_sheet_open() {
     sheet_open && { log "sheet open (Reset all visible)"; return 0; }
     sleep 2
   done
-  fail "balance editor sheet did not open after the 2s long-press"
+  fail "balance editor sheet did not open after the 2s long-press; visible: $(visible_strings | head -40 | tr '\n' '|')"
 }
 
 close_sheet() {
@@ -220,7 +220,7 @@ wait_fiat_positive() { # <node regex> <timeout>
     fi
     sleep 3
   done
-  fail "fiat field never became non-zero (live countervalue missing?)"
+  fail "fiat field never became non-zero; fiat field text: '$(fiat_of "$1")'"
 }
 
 boot_to_portfolio() {
