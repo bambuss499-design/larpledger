@@ -252,6 +252,16 @@ jobs:
       - name: Build signed release APK (gradle assembleRelease)
         run: |
           set -o pipefail
+          # The Gradle Plugin Portal intermittently (now persistently) fails to
+          # serve foojay-resolver-convention, the only portal-sourced plugin in
+          # the RN settings file. It only auto-downloads JDKs — zulu 17 is
+          # already the toolchain here — so strip it and stay portal-free.
+          SETTG="$(find "$GITHUB_WORKSPACE/node_modules/.pnpm" -path "*@react-native+gradle-plugin*/settings.gradle.kts" -print -quit)"
+          if [ -z "$SETTG" ]; then
+            echo "::error::react-native gradle settings.gradle.kts not found"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/support/disable-foojay.py" "$SETTG"
           cd apps/ledger-live-mobile/android
           # plugins.gradle.org resolution intermittently fails on fresh runners
           # (foojay-resolver-convention); retry with refreshed dependencies.
@@ -370,6 +380,16 @@ jobs:
       - name: Build bridge-enabled verification APK (ENVFILE=.env.android.e2everify)
         run: |
           set -o pipefail
+          # The Gradle Plugin Portal intermittently (now persistently) fails to
+          # serve foojay-resolver-convention, the only portal-sourced plugin in
+          # the RN settings file. It only auto-downloads JDKs — zulu 17 is
+          # already the toolchain here — so strip it and stay portal-free.
+          SETTG="$(find "$GITHUB_WORKSPACE/node_modules/.pnpm" -path "*@react-native+gradle-plugin*/settings.gradle.kts" -print -quit)"
+          if [ -z "$SETTG" ]; then
+            echo "::error::react-native gradle settings.gradle.kts not found"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/support/disable-foojay.py" "$SETTG"
           cd apps/ledger-live-mobile/android
           # Same transient plugin-resolution flake as the signed job; retry.
           ok=0
