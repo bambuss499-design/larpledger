@@ -142,17 +142,22 @@ jobs:
         run: |
           set -o pipefail
           pnpm --filter live-mobile typecheck > /tmp/typecheck.log 2>&1 || TYPECHECK_FAILED=1
-          # Full log in the step summary (no annotation size/count limits) plus
-          # the first errors as annotations for quick reading in the Checks UI.
+          # Diagnostics are ANSI-colored: strip the escapes before grepping.
+          sed $'s/\x1b\\[[0-9;]*m//g' /tmp/typecheck.log > /tmp/typecheck.plain
           {
             echo "### typecheck output"
             echo '```'
-            cat /tmp/typecheck.log
+            cat /tmp/typecheck.plain
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          grep -E "error TS" /tmp/typecheck.log | head -40 | sed 's/^/::error::/' || true
+          # Errors in the files this branch touched first, then a general sample.
+          grep -E "error TS" /tmp/typecheck.plain \
+            | grep -E "BalanceEditor|BalanceEdit|balanceOverrides|reducers/accounts|reducers/index|reducers/types|configureStore|src/index.tsx|reducers/settings|NoNano|AnalyticsConsentDrawer" \
+            | head -20 | sed 's/^/::error::[touched] /' || true
+          grep -E "error TS" /tmp/typecheck.plain | head -30 | sed 's/^/::error::/' || true
+          grep -E "Found [0-9]+ errors" /tmp/typecheck.plain | sed 's/^/::error::/' || true
           if [ -n "${TYPECHECK_FAILED:-}" ]; then
-            echo "::error::typecheck failed: $(grep -cE 'error TS' /tmp/typecheck.log) errors, see the job summary for the full list"
+            echo "::error::typecheck failed with exit 1 (full output in the job summary)"
             exit 1
           fi
 
