@@ -77,7 +77,12 @@ visible_strings() {
 }
 
 wait_for() { # <grep -E regex over visible strings> <timeout s>
-  local re="$1" t="${2:-90}" end=$((SECONDS + t))
+  # NOTE: `local a=1 b=$((a+1))` expands every word BEFORE local runs, so the
+  # timeout must be computed in a separate statement or end == SECONDS.
+  local re t end
+  re="$1"
+  t="${2:-90}"
+  end=$((SECONDS + t))
   while ((SECONDS < end)); do
     dump
     if visible_strings | grep -qE "$re"; then
@@ -90,7 +95,10 @@ wait_for() { # <grep -E regex over visible strings> <timeout s>
 }
 
 wait_absent() { # <regex> — passes once the text is gone (navigation settle)
-  local re="$1" t="${2:-60}" end=$((SECONDS + t))
+  local re t end
+  re="$1"
+  t="${2:-60}"
+  end=$((SECONDS + t))
   while ((SECONDS < end)); do
     dump
     if ! visible_strings | grep -qiE "$re"; then
@@ -217,7 +225,9 @@ fiat_is_positive() {
 }
 
 wait_fiat_positive() { # <node regex> <timeout>
-  local t="${2:-90}" end=$((SECONDS + t))
+  local t end
+  t="${2:-90}"
+  end=$((SECONDS + t))
   while ((SECONDS < end)); do
     dump
     if fiat_is_positive x "$1"; then
