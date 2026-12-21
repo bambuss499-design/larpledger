@@ -466,13 +466,23 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           command -v adb || { echo "::error::adb missing even after PATH export"; exit 127; }
-          bash support/e2e-bridge/verify.sh phase1 /tmp/signed-apk
+          echo "::notice::phase1 starting (wrapper)"
+          set -o pipefail
+          if ! bash -x support/e2e-bridge/verify.sh phase1 /tmp/signed-apk 2>&1 | tee /tmp/phase1.log; then
+            echo "::error::phase1 script failed; last output: $(tail -c 1500 /tmp/phase1.log | tr '\n' '|')"
+            exit 1
+          fi
 
       - name: "Phase 2: bridge-seeded BTC account — edit amount, live fiat, relaunch persistence"
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           command -v adb || { echo "::error::adb missing even after PATH export"; exit 127; }
-          bash support/e2e-bridge/verify.sh phase2 apps/ledger-live-mobile/android/app/build/outputs/apk/release
+          echo "::notice::phase2 starting (wrapper)"
+          set -o pipefail
+          if ! bash -x support/e2e-bridge/verify.sh phase2 apps/ledger-live-mobile/android/app/build/outputs/apk/release 2>&1 | tee /tmp/phase2.log; then
+            echo "::error::phase2 script failed; last output: $(tail -c 1500 /tmp/phase2.log | tr '\n' '|')"
+            exit 1
+          fi
 
       - name: Collect emulator diagnostics
         if: always()
