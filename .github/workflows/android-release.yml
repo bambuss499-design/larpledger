@@ -463,10 +463,16 @@ jobs:
           echo "emulator booted"
 
       - name: "Phase 1: delivered signed APK — boot to portfolio, gates, long-press sheet, chip persistence"
-        run: bash support/e2e-bridge/verify.sh phase1 /tmp/signed-apk
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          command -v adb || { echo "::error::adb missing even after PATH export"; exit 127; }
+          bash support/e2e-bridge/verify.sh phase1 /tmp/signed-apk
 
       - name: "Phase 2: bridge-seeded BTC account — edit amount, live fiat, relaunch persistence"
-        run: bash support/e2e-bridge/verify.sh phase2 apps/ledger-live-mobile/android/app/build/outputs/apk/release
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          command -v adb || { echo "::error::adb missing even after PATH export"; exit 127; }
+          bash support/e2e-bridge/verify.sh phase2 apps/ledger-live-mobile/android/app/build/outputs/apk/release
 
       - name: Collect emulator diagnostics
         if: always()

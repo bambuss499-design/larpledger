@@ -11,6 +11,16 @@
 #         balance pushed by the bridge on reconnect).
 set -euo pipefail
 
+# Each CI step is a fresh shell — make sure the Android tools the boot step
+# installed are reachable here too (adb is what fails with exit 127 otherwise).
+if [ -n "${ANDROID_HOME:-}" ]; then
+  export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+fi
+if ! command -v adb >/dev/null 2>&1; then
+  echo "::error::adb not found on PATH (ANDROID_HOME=${ANDROID_HOME:-unset})"
+  exit 127
+fi
+
 PKG=com.ledger.live
 UI=/tmp/ui.xml
 MODE="${1:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
