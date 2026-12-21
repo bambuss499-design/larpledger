@@ -376,19 +376,39 @@ jobs:
           set -o pipefail
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name avdmanager -type f 2>/dev/null | sort | tail -1)"
+          EMU="$ANDROID_HOME/emulator/emulator"
+          # Preflight: a broken emulator binary (missing shared libraries)
+          # previously hung wait-for-device forever with nothing readable —
+          # surface it as an annotation instead, installing common deps first.
+          MISSING="$(ldd "$EMU" 2>/dev/null | grep 'not found' || true)"
+          if [ -n "$MISSING" ]; then
+            echo "::error::emulator missing shared libraries: $(printf '%s' "$MISSING" | tr '\n' ' ')"
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libasound2t64 libgl1 || true
+          fi
+          if ! "$EMU" -version > /tmp/emu-version.log 2>&1; then
+            echo "::error::emulator binary failed to run: $(tail -c 400 /tmp/emu-version.log | tr '\n' ' ')"
+            exit 1
+          fi
           echo no | "$AVDMANAGER" create avd -n larpledger -k "system-images;android-36;google_apis;x86_64" -d pixel_6 --force
-          nohup "$ANDROID_HOME/emulator/emulator" -avd larpledger \
+          nohup "$EMU" -avd larpledger \
             -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
             -gpu swiftshader_indirect -memory 3072 -cores 2 \
+            -camera-back none -camera-front none \
             > /tmp/emulator.log 2>&1 &
-          adb wait-for-device
+          if ! timeout 300 adb wait-for-device; then
+            echo "::error::adb never saw the emulator: $(tail -c 600 /tmp/emulator.log | tr '\n' ' ')"
+            ps aux | grep -E 'qemu|emulator' | grep -v grep | head -5 || true
+            exit 1
+          fi
+          booted=0
           for _ in $(seq 1 140); do
-            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then booted=1; break; fi
             sleep 3
           done
-          if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; then
-            echo "::error::emulator did not finish booting"
-            tail -50 /tmp/emulator.log
+          if [ "$booted" != 1 ]; then
+            echo "::error::emulator did not finish booting: $(tail -c 600 /tmp/emulator.log | tr '\n' ' ')"
+            adb devices -l || true
             exit 1
           fi
           adb shell settings put global window_animation_scale 0 || true
