@@ -104,3 +104,151 @@ jobs:
           path: apps/ledger-live-mobile/android/app/build/outputs/apk/stagingRelease
           if-no-files-found: error
           retention-days: 30
+
+  verify:
+    name: Lint, typecheck, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mise and project toolchain
+        uses: jdx/mise-action@v2
+
+      # Full workspace install: library build scripts (tsc bins, @typescript/native)
+      # need every package's own devDependencies, not just the mobile closure.
+      - name: Install JS dependencies (full workspace)
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile --unsafe-perm 2>&1 | tee /tmp/pnpmi.log \
+            || { echo "::error::pnpm install failed: $(tail -c 1600 /tmp/pnpmi.log | tr '\n' ' ')"; exit 1; }
+
+      - name: oxlint (errors only)
+        run: |
+          set -o pipefail
+          pnpm --filter live-mobile lint:ci 2>&1 | tee /tmp/oxlint.log \
+            || { echo "::error::oxlint failed: $(tail -c 1600 /tmp/oxlint.log | tr '\n' ' ')"; exit 1; }
+
+      - name: oxlint i18n keys
+        run: |
+          set -o pipefail
+          pnpm --filter live-mobile run lint:i18n 2>&1 | tee /tmp/oxlint-i18n.log \
+            || { echo "::error::i18n lint failed: $(tail -c 1600 /tmp/oxlint-i18n.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Typecheck
+        run: |
+          set -o pipefail
+          pnpm --filter live-mobile typecheck 2>&1 | tee /tmp/typecheck.log \
+            || { echo "::error::typecheck failed: $(tail -c 2000 /tmp/typecheck.log | tr '\n' ' ')"; exit 1; }
+
+      # Jest resolves workspace packages through their built lib/ outputs, so the
+      # library closure has to be compiled before the test suites can run.
+      - name: Build workspace libraries (test prerequisite)
+        run: |
+          set -o pipefail
+          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+            || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Test (suites covering the changed areas)
+        run: |
+          set -o pipefail
+          pnpm --filter live-mobile exec jest --ci \
+            src/reducers/__tests__/ \
+            src/context/NoNanoBuyNanoWall.test.tsx \
+            src/locales/__tests__/ \
+            src/mvvm/features/AnalyticsConsentDrawer/ \
+            src/mvvm/features/AnalyticsConsent/ \
+            src/mvvm/features/Portfolio/__integrations__/readOnlyPortfolio.integration.test.tsx \
+            src/screens/Settings/AnalyticsPreferencesSettings/ \
+            2>&1 | tee /tmp/jest.log \
+            || { echo "::error::jest failed: $(tail -c 2400 /tmp/jest.log | tr '\n' ' ')"; exit 1; }
+
+  signed-release-apk:
+    name: Signed release APK (assembleRelease, com.ledger.live)
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mise and project toolchain
+        uses: jdx/mise-action@v2
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Install Android SDK packages (platform 36, build-tools 36.0.0, NDK 28.0.12674087)
+        run: |
+          set -o pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::ANDROID_HOME is missing on this runner image"
+            exit 1
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager at $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.0.12674087" 2>&1 | tee /tmp/sdkmanager.log \
+            || { echo "::error::sdkmanager install failed: $(tail -c 1600 /tmp/sdkmanager.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Install JS dependencies (same filter as upstream mobile CI)
+        run: |
+          set -o pipefail
+          pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm 2>&1 | tee /tmp/pnpmi.log \
+            || { echo "::error::pnpm install failed: $(tail -c 1600 /tmp/pnpmi.log | tr '\n' ' ')"; exit 1; }
+
+      # The release buildType has no signingConfig, so the stock
+      # android.injected.signing.* properties sign it with the self-signed
+      # keystore committed at android/app/larpledger.kstr (application id
+      # com.ledger.live, no suffix).
+      - name: Build signed release APK (gradle assembleRelease)
+        run: |
+          set -o pipefail
+          cd apps/ledger-live-mobile/android
+          ./gradlew clean generateCodegenArtifactsFromSchema assembleRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
+            -Pandroid.injected.signing.store.password="larpledger" \
+            -Pandroid.injected.signing.key.alias="larpledger" \
+            -Pandroid.injected.signing.key.password="larpledger" \
+            2>&1 | tee /tmp/build-release.log \
+            || { echo "::error::release APK build failed: $(tail -c 2400 /tmp/build-release.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Verify APK signature and collect metadata
+        run: |
+          set -o pipefail
+          APK="$(find apps/ledger-live-mobile/android/app/build/outputs/apk/release -name '*.apk' | head -1)"
+          if [ -z "$APK" ]; then
+            echo "::error::no release APK produced"
+            exit 1
+          fi
+          {
+            echo "== Signed release APK =="
+            echo "path: $APK"
+            ls -la "$APK"
+            apksigner verify --print-certs "$APK" | head -8
+            aapt2 dump badging "$APK" 2>/dev/null | grep -E "package:|application-label:" | head -3 || true
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledger-live-android-signed-release
+          path: apps/ledger-live-mobile/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
