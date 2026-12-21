@@ -253,13 +253,28 @@ jobs:
         run: |
           set -o pipefail
           cd apps/ledger-live-mobile/android
-          ./gradlew clean generateCodegenArtifactsFromSchema assembleRelease \
-            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
-            -Pandroid.injected.signing.store.password="larpledger" \
-            -Pandroid.injected.signing.key.alias="larpledger" \
-            -Pandroid.injected.signing.key.password="larpledger" \
-            2>&1 | tee /tmp/build-release.log \
-            || { echo "::error::release APK build failed: $(tail -c 2400 /tmp/build-release.log | tr '\n' ' ')"; exit 1; }
+          # plugins.gradle.org resolution intermittently fails on fresh runners
+          # (foojay-resolver-convention); retry with refreshed dependencies.
+          ok=0
+          for attempt in 1 2 3; do
+            EXTRA=""
+            [ "$attempt" -gt 1 ] && EXTRA="--refresh-dependencies"
+            if ./gradlew generateCodegenArtifactsFromSchema assembleRelease $EXTRA \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
+              -Pandroid.injected.signing.store.password="larpledger" \
+              -Pandroid.injected.signing.key.alias="larpledger" \
+              -Pandroid.injected.signing.key.password="larpledger" \
+              2>&1 | tee /tmp/build-release.log; then
+              ok=1
+              break
+            fi
+            echo "gradle attempt $attempt/3 failed; retrying in 30s"
+            sleep 30
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::release APK build failed after 3 attempts: $(tail -c 2400 /tmp/build-release.log | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Verify APK signature and collect metadata
         run: |
@@ -296,7 +311,7 @@ jobs:
     name: Emulator verification (boot, gates, 2s sheet, BTC edit, persistence)
     needs: signed-release-apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -356,13 +371,27 @@ jobs:
         run: |
           set -o pipefail
           cd apps/ledger-live-mobile/android
-          ENVFILE=.env.android.e2everify ./gradlew clean generateCodegenArtifactsFromSchema assembleRelease \
-            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
-            -Pandroid.injected.signing.store.password="larpledger" \
-            -Pandroid.injected.signing.key.alias="larpledger" \
-            -Pandroid.injected.signing.key.password="larpledger" \
-            2>&1 | tee /tmp/build-e2everify.log \
-            || { echo "::error::verification APK build failed: $(tail -c 2400 /tmp/build-e2everify.log | tr '\n' ' ')"; exit 1; }
+          # Same transient plugin-resolution flake as the signed job; retry.
+          ok=0
+          for attempt in 1 2 3; do
+            EXTRA=""
+            [ "$attempt" -gt 1 ] && EXTRA="--refresh-dependencies"
+            if ENVFILE=.env.android.e2everify ./gradlew generateCodegenArtifactsFromSchema assembleRelease $EXTRA \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
+              -Pandroid.injected.signing.store.password="larpledger" \
+              -Pandroid.injected.signing.key.alias="larpledger" \
+              -Pandroid.injected.signing.key.password="larpledger" \
+              2>&1 | tee /tmp/build-e2everify.log; then
+              ok=1
+              break
+            fi
+            echo "gradle attempt $attempt/3 failed; retrying in 30s"
+            sleep 30
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::verification APK build failed after 3 attempts: $(tail -c 2400 /tmp/build-e2everify.log | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Enable KVM
         run: |
