@@ -1,4 +1,8 @@
 {
+  "balanceEditor": {
+    "reset": "Reset",
+    "resetAll": "Reset all"
+  },
   "addAccount": {
     "completion": {
       "approve": "Approve on your device…",

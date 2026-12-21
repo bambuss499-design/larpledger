@@ -35,6 +35,7 @@ import type { WalletState } from "./wallet";
 import type { TrustchainStore } from "@ledgerhq/ledger-key-ring-protocol/store";
 import { Steps } from "LLM/features/WalletSync/types/Activation";
 import type { BorrowState } from "./borrow";
+import type { BalanceOverridesState } from "./balanceOverrides";
 import type { CountervaluesStoreState } from "@features/platform-market-countervalues";
 import type { TrackingPair } from "@domain/entity-market-countervalues";
 import type { ToastState } from "./toast";
@@ -445,6 +446,7 @@ export type State = LLMRTKApiState & {
   appConfig: AppConfigState;
   appstate: AppState;
   auth: AuthState;
+  balanceOverrides: BalanceOverridesState;
   ble: BleState;
   borrow: BorrowState;
   countervalues: CountervaluesStoreState;

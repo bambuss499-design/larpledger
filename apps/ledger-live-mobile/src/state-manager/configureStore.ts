@@ -6,6 +6,9 @@ import { createAppConfigMiddleware } from "@shared/app-config";
 import { createLiveConfigOverridesMiddleware } from "@shared/live-config-overrides";
 import { LiveConfig } from "@ledgerhq/live-config/LiveConfig";
 import reducers from "~/reducers";
+import { importBalanceOverrides } from "~/actions/balanceOverrides";
+import { balanceOverridesSelector } from "~/reducers/balanceOverrides";
+import { loadBalanceOverrides, saveBalanceOverrides } from "~/logic/balanceOverridesStorage";
 import { subscribeToNetworkState } from "@shared/network-status";
 import { rebootMiddleware } from "~/middleware/rebootMiddleware";
 import { rozeniteDevToolsEnhancer } from "@rozenite/redux-devtools-plugin";
@@ -110,3 +113,15 @@ setupRateLookups();
 setSwapQuotesStore(store.dispatch);
 syncFirmwareDistributionSalt(store, setFirmwareDistributionSalt);
 setIdentitiesStore(store);
+
+// Balance overrides: hydrate synchronously from MMKV before anything renders,
+// then keep MMKV in sync with the slice (write-through on every change).
+store.dispatch(importBalanceOverrides({ byId: loadBalanceOverrides() }));
+let lastPersistedBalanceOverrides = balanceOverridesSelector(store.getState());
+store.subscribe(() => {
+  const next = balanceOverridesSelector(store.getState());
+  if (next !== lastPersistedBalanceOverrides) {
+    lastPersistedBalanceOverrides = next;
+    saveBalanceOverrides(next);
+  }
+});

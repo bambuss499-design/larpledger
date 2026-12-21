@@ -5,6 +5,7 @@ import "./polyfill";
 import "./live-common-setup";
 import "./utils/tanstack-setup";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import BalanceEditGesture from "./components/BalanceEditGesture";
 import React, { Component, useMemo, useEffect, useRef } from "react";
 import { StyleSheet, LogBox, Appearance, AppState, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -464,17 +465,19 @@ export default class Root extends Component {
                                 <StyledStatusBar />
                                 <NavBarColorHandler />
                                 <GestureHandlerRootView style={styles.root}>
-                                  <WaitForAppReady currencyInitialized={currencyInitialized}>
-                                    <AppProviders>
-                                      <AppAvailability>
-                                        <AppVersionBlocker>
-                                          <BridgeSyncProvider>
-                                            <App />
-                                          </BridgeSyncProvider>
-                                        </AppVersionBlocker>
-                                      </AppAvailability>
-                                    </AppProviders>
-                                  </WaitForAppReady>
+                                  <BalanceEditGesture>
+                                    <WaitForAppReady currencyInitialized={currencyInitialized}>
+                                      <AppProviders>
+                                        <AppAvailability>
+                                          <AppVersionBlocker>
+                                            <BridgeSyncProvider>
+                                              <App />
+                                            </BridgeSyncProvider>
+                                          </AppVersionBlocker>
+                                        </AppAvailability>
+                                      </AppProviders>
+                                    </WaitForAppReady>
+                                  </BalanceEditGesture>
                                 </GestureHandlerRootView>
                               </StylesProvider>
                             </SafeAreaProvider>

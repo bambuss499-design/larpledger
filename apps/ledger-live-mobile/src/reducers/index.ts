@@ -45,6 +45,7 @@ import deviceOsUpdate from "@domain/entity-device-os-update";
 import walletSync from "./walletSync";
 import portfolioRefresh from "./portfolioRefresh";
 import portfolioBalanceDisplay from "./portfolioBalanceDisplay";
+import balanceOverrides from "./balanceOverrides";
 import recoverState from "./recoverState";
 import liveAppModal from "./liveAppModal";
 import { identitiesSlice } from "@domain/entity-client-identity";
@@ -86,6 +87,7 @@ const appReducer = combineReducers({
   auth,
   ble,
   borrow,
+  balanceOverrides,
   countervalues: countervaluesReducer,
   countervaluesExtraSessionTracking: countervaluesExtraSessionTrackingReducer,
   deeplinkInstallApp,

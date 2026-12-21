@@ -15,6 +15,7 @@ import type { CryptoOrTokenCurrency } from "@domain/entity-currency";
 import type { CryptoCurrency } from "@domain/entity-currency-crypto";
 import type { TokenCurrency } from "@domain/entity-currency-token";
 import isEqual from "lodash/isEqual";
+import BigNumber from "bignumber.js";
 import {
   flattenAccounts,
   getAccountCurrency,
@@ -36,6 +37,7 @@ import type {
 } from "../actions/types";
 import { AccountsActionTypes } from "../actions/types";
 import accountModel from "../logic/accountModel";
+import { balanceOverridesSelector } from "./balanceOverrides";
 import { blacklistedTokenIdsSelector } from "./settings";
 import {
   accountNameWithDefaultSelector,
@@ -137,8 +139,38 @@ export async function exportSelector(state: State): Promise<{
  * This is important because the `accounts` array is modified at the end almost
  * every account sync, so potentially you could avoid many unnessary and
  * expensive re-renders.
+ *
+ * Balance overrides (see reducers/balanceOverrides.ts) are applied at READ
+ * time here: the single chokepoint for rows, portfolio total, graph and
+ * deltas. Sync keeps writing the real balances into state.accounts.active;
+ * this selector is where the persisted overrides re-apply on top, keeping
+ * BigNumber typing and referential stability when nothing changed.
  */
-export const accountsSelector = (s: State): Account[] => s.accounts.active;
+const activeAccountsState = (s: State): Account[] => s.accounts.active;
+
+export const accountsSelector = createSelector(
+  [activeAccountsState, balanceOverridesSelector],
+  (active: Account[], overrides: Record<string, string>): Account[] => {
+    if (!overrides || Object.keys(overrides).length === 0) return active;
+    let changed = false;
+    const next = active.map(account => {
+      const raw = overrides[account.id];
+      if (raw === undefined) return account;
+      let balance: BigNumber;
+      try {
+        balance = new BigNumber(raw);
+      } catch {
+        return account;
+      }
+      if (!balance.isFinite() || balance.isNegative() || balance.eq(account.balance)) {
+        return account;
+      }
+      changed = true;
+      return { ...account, balance };
+    });
+    return changed ? next : active;
+  },
+);
 
 // NB some components don't need to refresh every time an account is updated, usually it's only
 // when the balance/name/length/starred/swapHistory of accounts changes.
