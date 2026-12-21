@@ -16,10 +16,11 @@ import { Trans, useTranslation } from "~/context/Locale";
 import { useDispatch, useSelector } from "~/context/hooks";
 import type { Account } from "@ledgerhq/types-live";
 import type { Currency } from "@domain/entity-currency";
-import { FIAT_CURRENCIES_BY_TICKER } from "@domain/entity-currency-fiat";
+import { FIAT_CURRENCIES_BY_TICKER, type FiatCurrency } from "@domain/entity-currency-fiat";
 import { useSendAmount } from "@features/platform-market-countervalues";
 import { accountsSelector } from "~/reducers/accounts";
 import { balanceOverridesSelector } from "~/reducers/balanceOverrides";
+import { useAccountName } from "~/reducers/wallet";
 import { counterValueCurrencySelector, counterValueIdOf } from "~/reducers/settings";
 import { setCountervalue } from "~/actions/settings";
 import { resetAllBalanceOverrides, setBalanceOverride } from "~/actions/balanceOverrides";
@@ -72,6 +73,8 @@ function BalanceEditorRow({ account, isOpen }: RowProps) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const { colors } = useTheme();
+  // The account model has no inline name: display names live in the wallet slice.
+  const accountName = useAccountName(account);
   const override = useSelector(state => balanceOverridesSelector(state)[account.id]);
   const counterValueCurrency = useSelector(counterValueCurrencySelector);
   // Prefill source and per-row reset target: the balance as displayed (equals
@@ -85,8 +88,8 @@ function BalanceEditorRow({ account, isOpen }: RowProps) {
   const [fiatDraft, setFiatDraft] = useState("");
   const [cryptoFocused, setCryptoFocused] = useState(false);
   const [fiatFocused, setFiatFocused] = useState(false);
-  const cryptoRef = useRef<TextType>(null);
-  const fiatRef = useRef<TextType>(null);
+  const cryptoRef = useRef<TextInputType>(null);
+  const fiatRef = useRef<TextInputType>(null);
 
   const displayedCrypto = cryptoFocused ? cryptoDraft : (override ?? selectedBalance).toString();
   const cryptoAmount = parseAmount(displayedCrypto) ?? new BigNumber(0);
@@ -151,7 +154,7 @@ function BalanceEditorRow({ account, isOpen }: RowProps) {
           numberOfLines={1}
           style={[styles.rowName, { color: colors.text }]}
         >
-          {account.name}
+          {accountName}
         </Text>
         <Pressable
           onPress={onResetRow}
@@ -236,7 +239,7 @@ export default function BalanceEditorSheet({ isOpen, onClose }: Props) {
   const currencies = useMemo(
     () =>
       SHEET_CURRENCY_TICKERS.map(ticker => FIAT_CURRENCIES_BY_TICKER[ticker]).filter(
-        (currency): currency is Currency => Boolean(currency),
+        (currency): currency is FiatCurrency => Boolean(currency),
       ),
     [],
   );

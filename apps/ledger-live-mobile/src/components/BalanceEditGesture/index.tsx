@@ -33,8 +33,7 @@ export default function BalanceEditGesture({ children }: Props) {
   return (
     <LongPressGestureHandler
       minDurationMs={LONG_PRESS_DELAY_MS}
-      maxDeltaX={LONG_PRESS_MAX_DELTA}
-      maxDeltaY={LONG_PRESS_MAX_DELTA}
+      maxDist={LONG_PRESS_MAX_DELTA}
       onActivated={openSheet}
     >
       <View style={styles.root}>
