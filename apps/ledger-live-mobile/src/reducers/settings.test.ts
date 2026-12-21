@@ -547,7 +547,9 @@ describe("SETTINGS_IMPORT action", () => {
     const newState = reducer(initialState, action);
 
     expect(newState.dateFormat).toBe("dd.MM.yyyy");
-    expect(newState.hasSeenQ2WalletV4Tour).toBe(false);
+    // Q2 tour default is true (onboarding/tour gates are bypassed in this build);
+    // importing settings without the field must keep that default.
+    expect(newState.hasSeenQ2WalletV4Tour).toBe(true);
     expect("oldField" in newState).toBe(false);
   });
 
@@ -570,8 +572,8 @@ describe("SETTINGS_IMPORT action", () => {
 });
 
 describe("productTourCompleted setting", () => {
-  it("defaults to false in initial state", () => {
-    expect(SETTINGS_INITIAL_STATE.productTourCompleted).toBe(false);
+  it("defaults to true in initial state (tour gates are bypassed in this build)", () => {
+    expect(SETTINGS_INITIAL_STATE.productTourCompleted).toBe(true);
   });
 
   it("updates via setProductTourCompleted and exposes via selector", () => {

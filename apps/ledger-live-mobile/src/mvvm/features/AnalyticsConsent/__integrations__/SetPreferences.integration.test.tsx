@@ -33,6 +33,15 @@ function renderScreen() {
         <Stack.Screen name={NavigatorName.Base} component={PortfolioScreen} />
       </Stack.Navigator>
     </NotificationsPromptProvider>,
+    {
+      // The build ships hasSeenAnalyticsOptInPrompt=true (consent gates are
+      // bypassed), which makes screen events non-mandatory. This suite pins the
+      // screen's original contract, so run it with the unseen-prompt state.
+      overrideInitialState: state => ({
+        ...state,
+        settings: { ...state.settings, hasSeenAnalyticsOptInPrompt: false },
+      }),
+    },
   );
 }
 

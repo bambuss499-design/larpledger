@@ -15,7 +15,7 @@ describe("ReadOnly Portfolio Screen", () => {
     expect(await screen.findByTestId("PortfolioReadOnlyItems")).toBeVisible();
   });
 
-  it("should show the reconfirm consent drawer on the read-only portfolio", async () => {
+  it("never shows the consent drawer on the read-only portfolio (consent gates bypassed)", async () => {
     renderWithReactQuery(<ReadOnlyPortfolioTest />, {
       overrideInitialState: state =>
         withConsentDrawerState({
@@ -38,7 +38,7 @@ describe("ReadOnly Portfolio Screen", () => {
     });
 
     await screen.findByTestId("PortfolioReadOnlyItems");
-    expect(await screen.findByText("Continue improving Ledger?")).toBeVisible();
+    expect(screen.queryByText("Continue improving Ledger?")).toBeNull();
   });
 
   it("should show the lazy onboarding banner to an eligible no-device user", async () => {

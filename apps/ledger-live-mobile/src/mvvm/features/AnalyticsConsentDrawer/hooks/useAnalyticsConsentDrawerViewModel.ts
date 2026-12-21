@@ -6,7 +6,6 @@ import { useDispatch, useSelector } from "~/context/hooks";
 import {
   analyticsConsentInfoSelector,
   analyticsEnabledSelector,
-  hasCompletedOnboardingSelector,
 } from "~/reducers/settings";
 import {
   setAnalytics,
@@ -36,16 +35,16 @@ export function useAnalyticsConsentDrawerViewModel() {
   const navigation = useNavigation<BaseNavigation>();
   const isFocused = useIsFocused();
 
-  const hasCompletedOnboarding = useSelector(hasCompletedOnboardingSelector);
   const consentInfo = useSelector(analyticsConsentInfoSelector);
   const analyticsEnabled = useSelector(analyticsEnabledSelector);
 
-  const { isFeatureEnabled, decision, currentPolicyVersion } =
-    useAnalyticsConsentDecision(consentInfo);
+  const { decision, currentPolicyVersion } = useAnalyticsConsentDecision(consentInfo);
   // An invalid remote version must not erase the version the user already acknowledged.
   const policyVersion = currentPolicyVersion?.normalized ?? consentInfo.privacyPolicyVersion;
 
-  const shouldOffer = isFeatureEnabled && hasCompletedOnboarding && decision.kind !== "none";
+  // No onboarding / sign-in / consent gates at boot: the analytics consent
+  // drawer must never be offered, tracking simply stays at its current state.
+  const shouldOffer = false;
 
   const [phase, setPhase] = useState<AnalyticsConsentPhase>("closed");
 

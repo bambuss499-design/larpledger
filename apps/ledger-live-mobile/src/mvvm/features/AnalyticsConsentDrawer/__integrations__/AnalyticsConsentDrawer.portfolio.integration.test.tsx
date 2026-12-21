@@ -2,55 +2,33 @@ import React from "react";
 import { View } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { renderWithReactQuery, screen, waitFor } from "@tests/test-renderer";
+import { renderWithReactQuery, screen } from "@tests/test-renderer";
 import * as analytics from "~/analytics";
-import { trackPage, track } from "@shared/analytics";
+import { trackPage } from "@shared/analytics";
 import { AnalyticsConsentDrawer } from "../index";
-import { withConsentDrawerState } from "../__tests__/helpers";
+import { withConsentDrawerOpeningFresh, withConsentDrawerState } from "../__tests__/helpers";
 import { ScreenName } from "~/const";
 import type { State } from "~/reducers/types";
-import AnalyticsPreferencesSettings from "~/screens/Settings/AnalyticsPreferencesSettings";
 
 const Stack = createNativeStackNavigator();
-const SettingsStack = createNativeStackNavigator();
 
-function SettingsNavigator() {
-  function GeneralSettingsStub() {
-    return <View />;
-  }
+/**
+ * Minimal Portfolio-shaped screen: same mount order as Portfolio (list stub +
+ * consent drawer) without pulling Swap / QuickActions.
+ */
+function PortfolioScreenWithConsentDrawer() {
   return (
-    <SafeAreaProvider>
-      <SettingsStack.Navigator>
-        <SettingsStack.Screen name={ScreenName.GeneralSettings} component={GeneralSettingsStub} />
-        <SettingsStack.Screen
-          name={ScreenName.AnalyticsPreferencesSettings}
-          component={AnalyticsPreferencesSettings}
-        />
-      </SettingsStack.Navigator>
-    </SafeAreaProvider>
+    <View>
+      <View testID="portfolio-stub" />
+      <AnalyticsConsentDrawer />
+    </View>
   );
 }
 
 function IntegrationNavigator() {
-  /**
-   * Minimal Portfolio-shaped screen: same mount order as Portfolio (list stub + consent drawer)
-   * without pulling Swap / QuickActions, to avoid async teardown noise while still using a focused route.
-   */
-  function PortfolioScreenWithConsentDrawer() {
-    return (
-      <View>
-        <View />
-        <AnalyticsConsentDrawer />
-      </View>
-    );
-  }
-
-  const PortfolioName = "Portfolio";
-
   return (
-    <Stack.Navigator initialRouteName={PortfolioName}>
-      <Stack.Screen name={PortfolioName} component={PortfolioScreenWithConsentDrawer} />
-      <Stack.Screen name="Settings" component={SettingsNavigator} />
+    <Stack.Navigator initialRouteName="Portfolio">
+      <Stack.Screen name="Portfolio" component={PortfolioScreenWithConsentDrawer} />
     </Stack.Navigator>
   );
 }
@@ -64,20 +42,25 @@ const FRESH_CONSENT_TITLE = "Help us improve Ledger";
 const RECONFIRM_TITLE = "Continue improving Ledger?";
 const PRIVACY_UPDATE_TITLE = "We're updating our privacy policy";
 
-function expectTrackedPhase(
-  phase: "consentFresh" | "consentReconfirm" | "preferences" | "privacy",
-) {
-  expect(trackPage).toHaveBeenCalledWith(
-    {
-      category: "AnalyticsConsentDrawer",
-      name: "Analytics consent",
-      props: { phase, type: "drawer" },
-    },
-    { mandatory: true, refreshSource: false, updateRoutes: true, avoidDuplicates: false },
+/** Wait until the portfolio screen has rendered (mount + navigation focus effects). */
+async function settleConsentEffects() {
+  await screen.findByTestId("portfolio-stub");
+}
+
+function expectDrawerNeverOffered(title: string) {
+  expect(screen.queryByText(title)).toBeNull();
+  expect(trackPage).not.toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Analytics consent" }),
+    expect.anything(),
   );
 }
 
-describe("AnalyticsConsentDrawer on Portfolio", () => {
+/**
+ * The build bypasses all onboarding / sign-in / analytics-consent gates: boot
+ * goes straight to the portfolio and the consent drawer is never offered, no
+ * matter which consent state is stored.
+ */
+describe("AnalyticsConsentDrawer on Portfolio (consent gates bypassed)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -86,458 +69,73 @@ describe("AnalyticsConsentDrawer on Portfolio", () => {
     jest.restoreAllMocks();
   });
 
-  describe("needs fresh consent", () => {
-    describe("when analytics and recommendations are disabled", () => {
-      it("should opt in when the user accepts", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("button", { name: "Accept all" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_in",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(true);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(true);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should opt out when the user refuses", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("button", { name: "Refuse all" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_out",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(false);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(false);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should open preferences when the user chooses Set preferences", async () => {
-        const { user } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("link", { name: "Set preferences" }));
-        expect(track).toHaveBeenCalledWith("button_clicked", {
-          button: "analytics_consent_set_preferences",
-          page: ANALYTICS_CONSENT_DRAWER_PAGE,
-        });
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(await screen.findByTestId("analytics-preferences-screen-title")).toBeVisible();
-      });
+  it("does not open the fresh-consent drawer and leaves analytics untouched", async () => {
+    const { store } = renderWithReactQuery(<IntegrationNavigator />, {
+      overrideInitialState: composePortfolioOverrides({
+        hasCompletedOnboarding: true,
+        analyticsOptInEnabled: true,
+        analyticsEnabled: false,
+        personalizedRecommendationsEnabled: false,
+        consentDate: null,
+        privacyPolicyVersion: 1,
+      }),
     });
 
-    describe("when analytics is disabled and recommendations are enabled", () => {
-      it("should opt in when the user accepts", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
+    await settleConsentEffects();
 
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("button", { name: "Accept all" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_in",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(true);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(true);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should opt out when the user refuses", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("button", { name: "Refuse all" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_out",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(false);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(false);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should open preferences when the user chooses Set preferences", async () => {
-        const { user } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: false,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(FRESH_CONSENT_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentFresh");
-
-        await user.press(screen.getByRole("link", { name: "Set preferences" }));
-        expect(track).toHaveBeenCalledWith("button_clicked", {
-          button: "analytics_consent_set_preferences",
-          page: ANALYTICS_CONSENT_DRAWER_PAGE,
-        });
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(await screen.findByTestId("analytics-preferences-screen-title")).toBeVisible();
-      });
-    });
+    expectDrawerNeverOffered(FRESH_CONSENT_TITLE);
+    expect(store.getState().settingsPrivacy.analytics).toBe(false);
+    expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(false);
+    expect(analytics.updateIdentify).not.toHaveBeenCalled();
   });
 
-  describe("needs reconfirmation", () => {
-    describe("when analytics is enabled and recommendations are disabled", () => {
-      it("should keep analytics enabled when the user accepts", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("button", { name: "Yes, continue" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_in",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(true);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(true);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should opt out when the user refuses", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("button", { name: "No, stop" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_out",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(false);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(false);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should open preferences when the user chooses Set preferences", async () => {
-        const { user } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: false,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("link", { name: "Set preferences" }));
-        expect(track).toHaveBeenCalledWith("button_clicked", {
-          button: "analytics_consent_set_preferences",
-          page: ANALYTICS_CONSENT_DRAWER_PAGE,
-        });
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(await screen.findByTestId("analytics-preferences-screen-title")).toBeVisible();
-      });
+  it("does not open the reconfirmation drawer", async () => {
+    const { store } = renderWithReactQuery(<IntegrationNavigator />, {
+      overrideInitialState: composePortfolioOverrides({
+        hasCompletedOnboarding: true,
+        analyticsOptInEnabled: true,
+        analyticsEnabled: true,
+        personalizedRecommendationsEnabled: true,
+        consentDate: null,
+        privacyPolicyVersion: 1,
+      }),
     });
 
-    describe("when analytics and recommendations are enabled", () => {
-      it("should keep analytics enabled when the user accepts", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
+    await settleConsentEffects();
 
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("button", { name: "Yes, continue" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_in",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(true);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(true);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should opt out when the user refuses", async () => {
-        const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("button", { name: "No, stop" }));
-        expect(track).toHaveBeenCalledWith(
-          "button_clicked",
-          {
-            button: "analytics_consent_opt_out",
-            page: ANALYTICS_CONSENT_DRAWER_PAGE,
-            privacyPolicyVersion: "1.0",
-          },
-          { mandatory: true },
-        );
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(store.getState().settingsPrivacy.analytics).toBe(false);
-        expect(store.getState().settingsPrivacy.personalizedRecommendations).toBe(false);
-        expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-        expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
-      });
-
-      it("should open preferences when the user chooses Set preferences", async () => {
-        const { user } = renderWithReactQuery(<IntegrationNavigator />, {
-          overrideInitialState: composePortfolioOverrides({
-            hasCompletedOnboarding: true,
-            analyticsOptInEnabled: true,
-            analyticsEnabled: true,
-            personalizedRecommendationsEnabled: true,
-            consentDate: null,
-            privacyPolicyVersion: 1,
-          }),
-        });
-
-        const drawerTitle = await screen.findByText(RECONFIRM_TITLE);
-        expect(drawerTitle).toBeVisible();
-        expectTrackedPhase("consentReconfirm");
-
-        await user.press(screen.getByRole("link", { name: "Set preferences" }));
-        expect(track).toHaveBeenCalledWith("button_clicked", {
-          button: "analytics_consent_set_preferences",
-          page: ANALYTICS_CONSENT_DRAWER_PAGE,
-        });
-
-        await waitFor(() => {
-          expect(drawerTitle).not.toBeOnTheScreen();
-        });
-        expect(await screen.findByTestId("analytics-preferences-screen-title")).toBeVisible();
-      });
-    });
+    expectDrawerNeverOffered(RECONFIRM_TITLE);
+    expect(store.getState().settingsPrivacy.analytics).toBe(true);
+    expect(analytics.updateIdentify).not.toHaveBeenCalled();
   });
 
-  describe("needs privacy policy version update", () => {
-    const consentDate = new Date("2026-01-15T12:00:00.000Z").toISOString();
-
-    it("should show the privacy update sheet, persist the policy version, and close after Got it", async () => {
-      const { user, store } = renderWithReactQuery(<IntegrationNavigator />, {
-        overrideInitialState: composePortfolioOverrides({
-          hasCompletedOnboarding: true,
-          analyticsOptInEnabled: true,
-          analyticsEnabled: true,
-          personalizedRecommendationsEnabled: true,
-          consentDate,
-          privacyPolicyVersion: 1,
-          analyticsOptInParams: { policyVersion: "1.1" },
-        }),
-      });
-
-      const privacySheetTitle = await screen.findByText(PRIVACY_UPDATE_TITLE);
-      expect(privacySheetTitle).toBeVisible();
-      expectTrackedPhase("privacy");
-
-      await user.press(screen.getByRole("button", { name: "Got it" }));
-      expect(track).toHaveBeenCalledWith(
-        "button_clicked",
-        {
-          button: "analytics_consent_privacy_got_it",
-          page: ANALYTICS_CONSENT_DRAWER_PAGE,
-          privacyPolicyVersion: "1.1",
-        },
-        { mandatory: true },
-      );
-
-      await waitFor(() => {
-        expect(privacySheetTitle).not.toBeOnTheScreen();
-      });
-      expect(store.getState().settingsPrivacy.consent).toEqual({
-        consentDate,
-        privacyPolicyVersion: "1.1",
-      });
-      expect(store.getState().settings.hasSeenAnalyticsOptInPrompt).toBe(true);
-      expect(analytics.updateIdentify).toHaveBeenCalledTimes(1);
+  it("does not open the privacy-policy update drawer", async () => {
+    const { store } = renderWithReactQuery(<IntegrationNavigator />, {
+      overrideInitialState: composePortfolioOverrides({
+        hasCompletedOnboarding: true,
+        analyticsOptInEnabled: true,
+        analyticsEnabled: true,
+        personalizedRecommendationsEnabled: true,
+        privacyPolicyVersion: 1,
+        consentDate: new Date("2024-01-01T00:00:00.000Z").toISOString(),
+        analyticsOptInParams: { policyVersion: "1.1" },
+      }),
     });
+
+    await settleConsentEffects();
+
+    expectDrawerNeverOffered(PRIVACY_UPDATE_TITLE);
+    expect(analytics.updateIdentify).not.toHaveBeenCalled();
+  });
+
+  it("does not open even when onboarding is marked incomplete", async () => {
+    renderWithReactQuery(<IntegrationNavigator />, {
+      overrideInitialState: (state: State) =>
+        withConsentDrawerOpeningFresh({ hasCompletedOnboarding: false })(state),
+    });
+
+    await settleConsentEffects();
+
+    expectDrawerNeverOffered(FRESH_CONSENT_TITLE);
+    expect(analytics.updateIdentify).not.toHaveBeenCalled();
   });
 });

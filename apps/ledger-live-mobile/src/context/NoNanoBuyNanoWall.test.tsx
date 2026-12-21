@@ -1,7 +1,5 @@
 import { renderHook, withFlagOverrides } from "@tests/test-renderer";
 import type { State } from "~/reducers/types";
-import BuyDeviceNavigator from "~/components/RootNavigator/BuyDeviceNavigator";
-import PostBuyDeviceSetupNanoWallScreen from "~/screens/PostBuyDeviceSetupNanoWallScreen";
 import { useNoNanoBuyNanoWallScreenOptions } from "./NoNanoBuyNanoWall";
 
 type TestStateOverrides = {
@@ -37,7 +35,7 @@ const overrideInitialState = ({
   );
 
 describe("useNoNanoBuyNanoWallScreenOptions", () => {
-  it("should not gate when onboarding is not completed and read only mode is disabled", () => {
+  it("never gates: onboarding not completed, read only mode disabled", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: false,
@@ -48,7 +46,7 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
     expect(result.current).toEqual({});
   });
 
-  it("should not gate when onboarding is not completed and read only mode is enabled", () => {
+  it("never gates: onboarding not completed, read only mode enabled", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: false,
@@ -59,7 +57,7 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
     expect(result.current).toEqual({});
   });
 
-  it("should not gate when onboarding is completed and read only mode is disabled", () => {
+  it("never gates: onboarding completed, read only mode disabled", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: true,
@@ -70,7 +68,7 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
     expect(result.current).toEqual({});
   });
 
-  it("should not gate when onboarding is completed, read only mode is enabled, and lazy onboarding is enabled", () => {
+  it("never gates: onboarding completed, read only mode enabled, lazy onboarding enabled", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: true,
@@ -82,7 +80,7 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
     expect(result.current).toEqual({});
   });
 
-  it("should gate to buy device when onboarding is completed, read only mode is enabled, lazy onboarding is disabled, and no nano was ordered", () => {
+  it("never gates to buy device: onboarding completed, read only, no nano ordered", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: true,
@@ -92,17 +90,10 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
       }),
     });
 
-    expect(result.current).toEqual({
-      component: BuyDeviceNavigator,
-      options: {
-        headerShown: false,
-        presentation: "transparentModal",
-        animation: "slide_from_bottom",
-      },
-    });
+    expect(result.current).toEqual({});
   });
 
-  it("should gate to post buy setup when onboarding is completed, read only mode is enabled, lazy onboarding is disabled, and a nano was ordered", () => {
+  it("never gates to post buy setup: onboarding completed, read only, nano ordered", () => {
     const { result } = renderHook(() => useNoNanoBuyNanoWallScreenOptions(), {
       overrideInitialState: overrideInitialState({
         hasCompletedOnboarding: true,
@@ -112,17 +103,6 @@ describe("useNoNanoBuyNanoWallScreenOptions", () => {
       }),
     });
 
-    expect(result.current).toEqual({
-      component: PostBuyDeviceSetupNanoWallScreen,
-      options: expect.objectContaining({
-        headerShown: false,
-        presentation: "transparentModal",
-        contentStyle: { opacity: 1 },
-        gestureEnabled: true,
-        headerTitle: "",
-        headerBackButtonDisplayMode: "minimal",
-        title: undefined,
-      }),
-    });
+    expect(result.current).toEqual({});
   });
 });

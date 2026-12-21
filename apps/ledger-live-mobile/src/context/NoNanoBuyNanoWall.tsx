@@ -1,17 +1,14 @@
-import { useSelector } from "~/context/hooks";
 import { NativeStackNavigationOptions } from "@react-navigation/native-stack";
-import BuyDeviceNavigator from "~/components/RootNavigator/BuyDeviceNavigator";
-import {
-  hasCompletedOnboardingSelector,
-  hasOrderedNanoSelector,
-  readOnlyModeEnabledSelector,
-} from "~/reducers/settings";
-import PostBuyDeviceSetupNanoWallScreen from "~/screens/PostBuyDeviceSetupNanoWallScreen";
 import { useWalletFeaturesConfig } from "@features/platform-feature-flags";
 
-/**
- * Get options to spread in a Stack.Screen you want to have a wall preventing
+/** Get options to spread in a Stack.Screen you want to have a wall preventing
  * to access it when you are in a read only mode or "ordered a nano" mode.
+ *
+ * The wall is intentionally disabled: with read-only mode on by default the
+ * app must boot and navigate straight to the portfolio without pushing
+ * "get started / set up your Ledger device" screens in front of anything.
+ * Screens keep their own read-only behavior instead of being replaced by the
+ * buy-device or post-purchase setup navigators.
  */
 export const useNoNanoBuyNanoWallScreenOptions = ():
   | {
@@ -19,40 +16,8 @@ export const useNoNanoBuyNanoWallScreenOptions = ():
       options: NativeStackNavigationOptions;
     }
   | object => {
-  const hasOrderedNano = useSelector(hasOrderedNanoSelector);
-  const hasCompletedOnboarding = useSelector(hasCompletedOnboardingSelector);
-
-  const { shouldUseLazyOnboarding } = useWalletFeaturesConfig("mobile");
-  const readOnlyModeEnabled = useSelector(readOnlyModeEnabledSelector);
-
-  const shouldUseLegacyRebornFlow = readOnlyModeEnabled && !shouldUseLazyOnboarding;
-
-  if (!hasCompletedOnboarding || !readOnlyModeEnabled) return {};
-
-  if (!shouldUseLegacyRebornFlow) return {};
-
-  if (!hasOrderedNano) {
-    return {
-      component: BuyDeviceNavigator,
-      options: {
-        headerShown: false,
-        presentation: "transparentModal",
-        animation: "slide_from_bottom",
-      },
-    };
-  }
-
-  return {
-    component: PostBuyDeviceSetupNanoWallScreen,
-    options: {
-      headerShown: false,
-      presentation: "transparentModal",
-      contentStyle: { opacity: 1 },
-      gestureEnabled: true,
-      headerTitle: "",
-      headerRight: () => null,
-      headerBackButtonDisplayMode: "minimal",
-      title: undefined,
-    },
-  };
+  // Keeps the feature-flag read (and the hook contract) in place without ever
+  // substituting a screen.
+  useWalletFeaturesConfig("mobile");
+  return {};
 };

@@ -113,7 +113,9 @@ export const INITIAL_STATE: SettingsState = {
   selectedTimeRange: "day",
   orderAccounts: "balance|desc",
   hasCompletedCustomImageFlow: false,
-  hasCompletedOnboarding: false,
+  // Boot straight to the portfolio: onboarding is never presented, so the app
+  // starts already onboarded (plus SKIP_ONBOARDING for legacy persisted state).
+  hasCompletedOnboarding: true,
   onboardingCompletionDate: null,
   hasInstalledAnyApp: true,
   // readOnlyModeEnabled: !Config.DISABLE_READ_ONLY,
@@ -151,7 +153,8 @@ export const INITIAL_STATE: SettingsState = {
   depositFlow: {
     hasClosedWithdrawBanner: false,
   },
-  hasSeenAnalyticsOptInPrompt: false,
+  // No first-run analytics opt-in prompt: treated as already seen.
+  hasSeenAnalyticsOptInPrompt: true,
   debugOsUpdateBannerMode: "off",
   mockServer: { enabled: false, url: "", token: "" },
   dismissedContentCards: {},
@@ -160,11 +163,14 @@ export const INITIAL_STATE: SettingsState = {
   isOnboardingFlow: false,
   isOnboardingFlowReceiveSuccess: false,
   isPostOnboardingFlow: false,
-  generalTermsVersionAccepted: undefined,
+  // General terms pre-accepted (same required version as logic/terms.tsx) so
+  // the first-launch terms update never blocks the portfolio.
+  generalTermsVersionAccepted: "2022-05-10",
   hasDismissedContactsFeatureIntroduction: false,
-  productTourCompleted: false,
-  hasSeenQ2WalletV4Tour: false,
-  hasSeenQ3WalletV4Tour: false,
+  // First-run tours are treated as completed to keep the boot flow prompt-free.
+  productTourCompleted: true,
+  hasSeenQ2WalletV4Tour: true,
+  hasSeenQ3WalletV4Tour: true,
   hasClickedRecover: false,
   deprecationDoNotRemind: [],
 };
