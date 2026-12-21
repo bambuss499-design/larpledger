@@ -138,6 +138,16 @@ jobs:
           pnpm --filter live-mobile run lint:i18n 2>&1 | tee /tmp/oxlint-i18n.log \
             || { echo "::error::i18n lint failed: $(tail -c 1600 /tmp/oxlint-i18n.log | tr '\n' ' ')"; exit 1; }
 
+      # Jest and typecheck both resolve workspace packages through their
+      # generated sources (libs/ui/packages/icons/src/{native,nativeLegacy,...}
+      # are gitignored build outputs), so the library closure must be compiled
+      # before them.
+      - name: Build workspace libraries (test/typecheck prerequisite)
+        run: |
+          set -o pipefail
+          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+            || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
+
       - name: Typecheck
         run: |
           set -o pipefail
@@ -160,14 +170,6 @@ jobs:
             echo "::error::typecheck failed with exit 1 (full output in the job summary)"
             exit 1
           fi
-
-      # Jest resolves workspace packages through their built lib/ outputs, so the
-      # library closure has to be compiled before the test suites can run.
-      - name: Build workspace libraries (test prerequisite)
-        run: |
-          set -o pipefail
-          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
-            || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
 
       - name: Test (suites covering the changed areas)
         run: |
