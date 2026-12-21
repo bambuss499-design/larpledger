@@ -1,0 +1,107 @@
+import BigNumber from "bignumber.js";
+import type { ZcashPrivateInfo } from "./network/types";
+import { zcashNetworkOf, type ZcashNetwork } from "./logic/network";
+
+export const ZCASH_LOG_TYPE = "zcash";
+export const ZCASH_XPUB_VERSION = 0x0488b21e;
+
+// ── Zaino gRPC endpoint resolution ─────────────────────────────────────────
+//
+// The shielded sync path (bridge/sync.ts) and the shielded send path
+// (bridge/signOperation.ts) MUST target the same endpoint and network. Both
+// derive it with `zainoEndpoint`: the coin config's `zaino.url` says where to
+// connect, the account's currency which network to apply.
+
+export type { ZcashNetwork };
+
+export type ZainoEndpoint = { grpcUrl: string; network: ZcashNetwork };
+
+/** Zaino endpoint shared by shielded sync and sends: `zaino.url` and the currency's network. */
+export const zainoEndpoint = (grpcUrl: string, currencyId: string): ZainoEndpoint => ({
+  grpcUrl,
+  network: zcashNetworkOf(currencyId),
+});
+
+/**
+ * Strips anything a log line or an error-context extraction (which can reach
+ * Datadog, unlike `@ledgerhq/logs`) shouldn't carry: the endpoint comes from a
+ * remote coin config or points at a custom or local node, so nothing guarantees
+ * it never carries userinfo or a token in its query string -- or in its path
+ * (e.g. a `/token/<value>`-style gateway route). `origin` never includes
+ * credentials by spec and is kept as the only diagnostic signal; the production
+ * endpoint is a bare origin with no pathname today, so this drops nothing
+ * currently in use.
+ */
+export const sanitizeEndpointForLog = (url: string): string => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "[unparsable endpoint]";
+  }
+};
+
+// Ironwood (NU6.3) activation, not Orchard/NU5 -- Ledger's shielded balance
+// covers the Ironwood pool only. The earliest block a Ledger-created
+// shielded account can hold a note, and so the default birthday a scan starts from.
+export const ZCASH_ACTIVATION_DATE = new Date("2026-07-28");
+export const ZCASH_ACTIVATION_DATE_STRING = "2026-07-28";
+// A freshly shielded note is scanned into the spendable (Ironwood) balance
+// before it can actually be spent: it first needs to gain confirmations. Until
+// the note's transaction has this many blocks mined on top of it, the spendable
+// balance can trail the total.
+export const ZCASH_SHIELDED_SPENDABILITY_DELAY_BLOCKS = 12;
+export const ZCASH_MEMO_MAX_BYTES = 512;
+/** @deprecated kept for backward compatibility */
+export const ZCASH_OUTDATED_SYNC_INTERVAL_MINUTES = 2;
+/** @deprecated kept for backward compatibility */
+export const ZCASH_CHECK_OUTDATED_SYNC_INTERVAL = 5_000;
+// Defaults of the optional `zaino` tuning fields of the coin config (`config.ts`).
+//
+// The automatic (wallet-sync-driven) shielded leg is treated as hung, and degraded to
+// "stopped" for this tick, when one chunk takes longer than this. RxJS's `timeout()`
+// resets on every emission, so it bounds one server round-trip for one block range, not
+// the whole catch-up; the next tick resumes from `lastProcessedBlock`. It must clearly
+// exceed realistic single-chunk latency, including for a new or far-behind account.
+export const ZCASH_SHIELDED_CHUNK_TIMEOUT_MS = 120_000;
+// Maximum number of blocks the native engine scans per shielded sync chunk.
+export const ZCASH_SHIELDED_BATCH_SIZE = 5_000;
+export const DEFAULT_ZCASH_PRIVATE_INFO: ZcashPrivateInfo = {
+  orchardBalance: new BigNumber(0),
+  saplingBalance: new BigNumber(0),
+  ironwoodBalance: new BigNumber(0),
+  ufvk: null,
+  shieldedAddress: null,
+  syncState: "disabled",
+  progress: 0,
+  estimatedTimeRemaining: { hours: 0, minutes: 0 },
+  birthday: ZCASH_ACTIVATION_DATE_STRING,
+  lastSyncTimestamp: null,
+  lastProcessedBlock: null,
+  transactions: [],
+  lastSyncError: null,
+};
+
+/** Estimation recipient used by estimateMaxSpendable/fee-estimation flows. */
+export const ZCASH_ESTIMATION_RECIPIENT = "t1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F";
+
+// ── Per-PCZT device ceilings ────────────────────────────────────────────────
+//
+// Values read from `app-zcash`'s `src/consts.rs` on `develop` (merge commit
+// `22dc385`, the non-`capacity_probe` build, which is what ships): both
+// bounds moved from 10 to 32 there. Re-check that file if these ever need
+// revisiting -- the device's own bound is the source of truth, this is only
+// a mirror of it.
+
+/**
+ * Transparent inputs one PCZT may spend, mirroring the device's
+ * `MAX_PCZT_TRANSPARENT_INPUTS_NUMBER` (app-zcash, src/consts.rs).
+ */
+export const ZCASH_MAX_TRANSPARENT_INPUTS = 32;
+
+/**
+ * Ironwood spends one PCZT may carry, mirroring the device's
+ * `MAX_PCZT_IRONWOOD_ACTIONS_NUMBER` (app-zcash, src/consts.rs). The shielded
+ * send flow spends the Ironwood pool exclusively (types/bridge.ts), so this is
+ * the only shielded-pool ceiling coin-zcash's own selection needs to mirror.
+ */
+export const ZCASH_MAX_IRONWOOD_ACTIONS = 32;

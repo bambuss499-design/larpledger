@@ -1,0 +1,28 @@
+package com.ledger.live
+
+import android.view.View
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.uimanager.ReactShadowNode
+import com.facebook.react.uimanager.ViewManager
+import com.ledger.live.fabric.MeasureTransformModule
+import kotlinx.coroutines.Dispatchers
+
+class NativeModulesPackage : ReactPackage {
+
+    override fun createViewManagers(
+        reactContext: ReactApplicationContext
+    ): MutableList<ViewManager<View, ReactShadowNode<*>>> = mutableListOf()
+
+    override fun createNativeModules(
+        reactContext: ReactApplicationContext
+    ): MutableList<NativeModule> = listOf(
+        AppVisibilityModule(reactContext),
+        BluetoothHelperModule(reactContext),
+        GoogleWalletModule(reactContext),
+        LocationHelperModule(reactContext, coroutineDispatcher = Dispatchers.Default),
+        MeasureTransformModule(reactContext),
+        NavigationBarColorModule(reactContext)
+    ).toMutableList()
+}

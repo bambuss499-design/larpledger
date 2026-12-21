@@ -1,0 +1,97 @@
+import { test } from "tests/fixtures/common";
+import { Team } from "@ledgerhq/live-e2e-shared/enum/Team";
+import { liveDataCommand } from "@ledgerhq/live-e2e-shared/cliCommandsUtils";
+import { Account } from "@ledgerhq/live-e2e-shared/enum/Account";
+import { Currency } from "@ledgerhq/live-e2e-shared/enum/Currency";
+import { DEVICE_TAGS } from "tests/utils/tagsUtils";
+
+test.describe("Asset discoverability", () => {
+  test.use({
+    teamOwner: Team.WALLET_XP,
+  });
+
+  test(
+    "Explore the stocks market from the empty stocks category",
+    {
+      tag: [...DEVICE_TAGS],
+      annotation: {
+        type: "TMS",
+        description: "B2CQA-5955",
+      },
+    },
+    async ({ app }) => {
+      await app.mainNavigation.openTargetFromMainNavigation("home");
+      await app.portfolio.expectStocksDiscoveryVisible();
+
+      await app.portfolio.clickStocksExploreAll();
+
+      await app.market.expectMarketPageVisible();
+      await app.market.expectCategorySelected("stocks");
+    },
+  );
+});
+
+test.describe("Asset discoverability", () => {
+  test.use({
+    teamOwner: Team.WALLET_XP,
+    speculosApp: Account.ETH_1.currency.speculosApp,
+    cliCommands: [liveDataCommand(Account.ETH_1)],
+  });
+
+  test(
+    `[${Account.ETH_1.currency.testLabel}] - Open the stocks assets page from the stocks category`,
+    {
+      tag: [...DEVICE_TAGS],
+      annotation: {
+        type: "TMS",
+        description: "B2CQA-5956",
+      },
+    },
+    async ({ app }) => {
+      await app.mainNavigation.openTargetFromMainNavigation("home");
+      await app.portfolio.expectStocksHoldingsVisible();
+
+      await app.portfolio.clickStocksSectionTitle();
+
+      await app.portfolio.assetsView.expectCategoryPageOpen("stocks");
+    },
+  );
+});
+
+test.describe("Asset discoverability", () => {
+  test.use({
+    teamOwner: Team.WALLET_XP,
+  });
+
+  test(
+    `[${Currency.BTC.testLabel}-${Currency.ETH.testLabel}] - Navigate to markets from the search categories and match the typed ticker to the top search result`,
+    {
+      tag: [...DEVICE_TAGS],
+      annotation: {
+        type: "TMS",
+        description: "B2CQA-5957, B2CQA-5958",
+      },
+    },
+    async ({ app }) => {
+      await app.topBarSearch.open();
+      await app.topBarSearch.expectCategoriesVisible();
+
+      await app.topBarSearch.selectCryptosCategory();
+      await app.market.expectMarketPageVisible();
+      await app.market.expectCategorySelected("all");
+
+      await app.topBarSearch.open();
+      await app.topBarSearch.selectStocksCategory();
+      await app.market.expectMarketPageVisible();
+      await app.market.expectCategorySelected("stocks");
+
+      await app.topBarSearch.open();
+      await app.topBarSearch.searchFor(Currency.BTC.ticker.toLowerCase());
+      await app.topBarSearch.expectFirstResultTicker(Currency.BTC.ticker);
+
+      await app.topBarSearch.clearSearch();
+      await app.topBarSearch.searchFor(Currency.ETH.ticker.toLowerCase());
+      await app.topBarSearch.expectFirstResultTicker(Currency.ETH.ticker);
+    },
+  );
+});

@@ -1,0 +1,33 @@
+{
+  "name": "@ledgerhq/disable-network-setup",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Disable network hook, util for tests",
+  "keywords": [
+    "Ledger"
+  ],
+  "scripts": {
+    "test": "jest --passWithNoTests",
+    "coverage": "jest --coverage",
+    "lint": "oxlint src"
+  },
+  "devDependencies": {
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/jest": "catalog:",
+    "axios": "catalog:",
+    "jest": "catalog:",
+    "nock": "14.0.3",
+    "@swc/jest": "catalog:",
+    "@swc/core": "catalog:",
+    "typescript": "catalog:",
+    "@typescript/native": "catalog:",
+    "rimraf": "catalog:",
+    "oxlint": "catalog:"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  }
+}

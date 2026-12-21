@@ -1,0 +1,98 @@
+import React from "react";
+import styled from "styled-components";
+import { Text, Flex, Icon, Switch } from "@ledgerhq/react-ui";
+import { SwitchProps } from "@ledgerhq/react-ui/components/form/Switch/index";
+import { TextProps } from "@ledgerhq/react-ui/components/asorted/Text/index";
+
+export interface TrackTutorialProps {
+  seedConfiguration?: string;
+  flow?: string;
+  deviceModelId?: string;
+}
+
+export const Title = (props: TextProps & { children?: React.ReactNode }) => (
+  <Text
+    variant="h2Inter"
+    fontWeight="semiBold"
+    textTransform="none"
+    style={{ letterSpacing: "-0.05em" }}
+    mb={12}
+    {...props}
+  />
+);
+
+export const SubTitle = (props: TextProps & { children?: React.ReactNode }) => (
+  <Text variant="body" mb={2} color="neutral.c80" {...props} />
+);
+
+export const BorderFlex = styled(Flex)`
+  border: 1px solid ${p => p.theme.colors.neutral.c40};
+  border-radius: 4px;
+`;
+
+export const IconContainer = styled(BorderFlex).attrs({
+  width: 60,
+  height: 60,
+  flexDirection: "row",
+  justifyContent: "center",
+  alignItems: "center",
+})`
+  color: ${p => p.theme.colors.neutral.c100};
+`;
+
+export const Row = styled(Flex).attrs({
+  flexDirection: "row",
+  justifyContent: "flex-start",
+  alignItems: "center",
+})``;
+
+export const Column = styled(Flex).attrs({
+  flexDirection: "column",
+  justifyContent: "flex-start",
+  alignItems: "stretch",
+})``;
+
+export const Bullet = ({
+  icon,
+  bulletText,
+  text,
+  subText,
+}: {
+  icon?: string;
+  bulletText?: string | number | null;
+  text: React.ReactNode;
+  subText?: React.ReactNode;
+}) => {
+  return (
+    <Row mb={8}>
+      <IconContainer>
+        {icon ? <Icon name={icon} size={18} color="neutral.c100" /> : bulletText}
+      </IconContainer>
+      <Column flex="1" ml={4}>
+        <Text variant="body">{text}</Text>
+        {subText && (
+          <Text mt={2} variant="small" color="neutral.c80">
+            {subText}
+          </Text>
+        )}
+      </Column>
+    </Row>
+  );
+};
+
+export const CheckStep = ({
+  checked,
+  label,
+  ...props
+}: {
+  checked: boolean;
+  label: React.ReactNode;
+  onClick: SwitchProps["onChange"];
+}) => (
+  <BorderFlex mt={12} p={4} {...props} width="fit-content" alignItems="center">
+    <Switch onChange={props.onClick} name="checkbox" checked={checked} size="normal" />
+    <Text ml={4} flex="1" variant="body">
+      {label}
+    </Text>
+  </BorderFlex>
+);

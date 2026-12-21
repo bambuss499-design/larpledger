@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDispatch, useSelector } from "LLD/hooks/redux";
+import { createSelector } from "reselect";
+import type { FlattenAccountsOptions } from "@ledgerhq/live-common/account/index";
+import { isAccountDelegating } from "@ledgerhq/live-common/families/tezos/staking";
+import { useCalculateCountervalueCallback as useCalculateCountervalueCallbackCommon } from "@features/platform-market-countervalues";
+import {
+  flattenSortAccounts,
+  sortAccountsComparatorFromOrder,
+} from "@ledgerhq/live-common/account/ordering";
+import {
+  useAssetDistribution,
+  type DistributionOpts,
+  type DistributionResult,
+} from "@ledgerhq/live-common/portfolio/useAssetDistribution";
+import { reorderAccounts } from "~/renderer/actions/accounts";
+import { accountsSelector } from "~/renderer/reducers/accounts";
+import { osDarkModeSelector } from "~/renderer/reducers/application";
+import {
+  counterValueCurrencySelector,
+  getOrderAccounts,
+  userThemeSelector,
+} from "~/renderer/reducers/settings";
+import { walletSelector } from "../reducers/wallet";
+
+export function useDistribution(opts: DistributionOpts = {}): DistributionResult {
+  const accounts = useSelector(accountsSelector);
+  const to = useSelector(counterValueCurrencySelector);
+  const asset = useAssetDistribution({
+    accounts,
+    to,
+    product: "lld",
+    version: __APP_VERSION__,
+    ...opts,
+  });
+
+  return { ...asset.distribution, isLoading: asset.isLoading };
+}
+export function useCalculateCountervalueCallback() {
+  const to = useSelector(counterValueCurrencySelector);
+  return useCalculateCountervalueCallbackCommon({
+    to,
+  });
+}
+export function useSortAccountsComparator() {
+  const orderAccounts = useSelector(getOrderAccounts);
+  const calc = useCalculateCountervalueCallback();
+  const walletState = useSelector(walletSelector);
+  return sortAccountsComparatorFromOrder(orderAccounts, walletState.accountNames, calc);
+}
+export function useFlattenSortAccounts(options?: FlattenAccountsOptions) {
+  const accounts = useSelector(accountsSelector);
+  const comparator = useSortAccountsComparator();
+  return useMemo(
+    () => flattenSortAccounts(accounts, comparator, options),
+    [accounts, comparator, options],
+  );
+}
+export const delegatableAccountsSelector = createSelector(accountsSelector, accounts =>
+  accounts.filter(acc => acc.currency.family === "tezos" && !isAccountDelegating(acc)),
+);
+export function useRefreshAccountsOrdering() {
+  const comparator = useSortAccountsComparator();
+  const dispatch = useDispatch();
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // workaround for not reflecting the latest payload when calling refresh right after updating accounts
+  useEffect(() => {
+    if (!isRefreshing) {
+      return;
+    }
+    dispatch(reorderAccounts(comparator));
+    setIsRefreshing(false);
+  }, [isRefreshing, dispatch, comparator]);
+  return useCallback(() => {
+    setIsRefreshing(true);
+  }, []);
+}
+export function useRefreshAccountsOrderingEffect({
+  onMount = false,
+  onUnmount = false,
+}: {
+  onMount?: boolean;
+  onUnmount?: boolean;
+}) {
+  const refreshAccountsOrdering = useRefreshAccountsOrdering();
+  useEffect(() => {
+    if (onMount) {
+      refreshAccountsOrdering();
+    }
+    return () => {
+      if (onUnmount) {
+        refreshAccountsOrdering();
+      }
+    };
+  }, [onMount, onUnmount, refreshAccountsOrdering]);
+}
+export const themeSelector = createSelector(
+  osDarkModeSelector,
+  userThemeSelector,
+  (osDark, theme) => theme || (osDark ? "dark" : "light"),
+);

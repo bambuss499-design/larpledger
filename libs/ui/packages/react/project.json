@@ -1,0 +1,7 @@
+{
+  "targets": {
+    "typecheck": {
+      "inputs": ["default", {"env": "CI_OS"}]
+    }
+  }
+}

@@ -1,0 +1,99 @@
+import { Team } from "@ledgerhq/live-e2e-shared/enum/Team";
+import { setTeamOwner } from "@e2e/helpers/allure/allure-helper";
+import { liveDataOnEachApp } from "@e2e/utils/seedAccounts";
+import { LAST_SEEN_DEVICE_SETTINGS } from "@e2e/utils/userdata";
+
+const TAGS = ["@NanoSP", "@LNS", "@NanoX", "@Stax", "@Flex", "@NanoGen5"];
+
+afterEach(async () => {
+  await app.portfolio.openViaDeeplink();
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Asset discoverability", () => {
+  beforeAll(async () => {
+    await app.init({
+      cliCommandsOnApp: liveDataOnEachApp([Account.BTC_NATIVE_SEGWIT_1]),
+    });
+    await app.portfolio.waitForPortfolioPageToLoad();
+  });
+
+  $TmsLink("B2CQA-5955");
+  TAGS.forEach(tag => $Tag(tag));
+
+  it("Explore the stocks market from the empty stocks category", async () => {
+    await app.portfolio.checkStocksDiscoverySectionVisible();
+
+    await app.portfolio.tapStocksExploreAll();
+
+    await app.market.expectCategorySelected("stocks");
+  });
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Asset discoverability", () => {
+  beforeAll(async () => {
+    await app.init({
+      settings: LAST_SEEN_DEVICE_SETTINGS,
+      speculosApp: Account.ETH_1.currency.speculosApp,
+      cliCommands: [liveDataCommand(Account.ETH_1)],
+    });
+    await app.portfolio.waitForPortfolioPageToLoad();
+  });
+
+  $TmsLink("B2CQA-5956");
+  TAGS.forEach(tag => $Tag(tag));
+
+  it(`[${Account.ETH_1.currency.testLabel}] - Open the stocks assets page from the stocks category`, async () => {
+    await app.portfolio.checkStocksHoldingsSectionVisible();
+
+    await app.portfolio.tapStocksSectionTitle();
+
+    await app.portfolio.checkStocksListPageVisible();
+  });
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Asset discoverability", () => {
+  beforeAll(async () => {
+    await app.init({ settings: LAST_SEEN_DEVICE_SETTINGS });
+    await app.portfolio.waitForPortfolioPageToLoad();
+  });
+
+  $TmsLink("B2CQA-5957");
+  TAGS.forEach(tag => $Tag(tag));
+
+  it("Navigate to markets from the search categories", async () => {
+    await app.topBarSearch.open();
+    await app.topBarSearch.expectCategoriesVisible();
+    await app.topBarSearch.selectCryptosCategory();
+    await app.market.expectCategorySelected("all");
+
+    await app.market.goBack();
+    await app.topBarSearch.expectCategoriesVisible();
+    await app.topBarSearch.selectStocksCategory();
+    await app.market.expectCategorySelected("stocks");
+  });
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Asset discoverability", () => {
+  beforeAll(async () => {
+    await app.init({ settings: LAST_SEEN_DEVICE_SETTINGS });
+    await app.portfolio.waitForPortfolioPageToLoad();
+  });
+
+  $TmsLink("B2CQA-5958");
+  TAGS.forEach(tag => $Tag(tag));
+
+  it(`[${Currency.BTC.testLabel}-${Currency.ETH.testLabel}] - Match the typed ticker to the top search result`, async () => {
+    await app.topBarSearch.open();
+
+    await app.topBarSearch.searchFor(Currency.BTC.ticker.toLowerCase());
+    await app.topBarSearch.expectFirstResult(Currency.BTC.id);
+
+    await app.topBarSearch.clearSearch();
+    await app.topBarSearch.searchFor(Currency.ETH.ticker.toLowerCase());
+    await app.topBarSearch.expectFirstResult(Currency.ETH.id);
+  });
+});

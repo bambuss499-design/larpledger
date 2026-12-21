@@ -1,0 +1,32 @@
+{
+  "name": "@ledgerhq/ui-shared",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Package with the shared assets and code between the React and React Native versions of the Ledger design system",
+  "typescriptMain": "index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./package.json": "./package.json"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/ui/packages/shared",
+  "author": "Ledger Wallet Team <team-live@ledger.fr>",
+  "license": "MIT",
+  "scripts": {
+    "lint": "oxlint ./"
+  },
+  "devDependencies": {
+    "@rspack/core": "catalog:",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "tiny-glob": "0.2.9",
+    "rimraf": "catalog:",
+    "oxlint": "catalog:"
+  }
+}

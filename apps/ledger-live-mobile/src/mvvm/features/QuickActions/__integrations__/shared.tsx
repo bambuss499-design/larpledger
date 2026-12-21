@@ -1,0 +1,172 @@
+import * as React from "react";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { screen, within, withFlagOverrides } from "@tests/test-renderer";
+import { QuickActionsCtas } from "../components/QuickActionsCtas";
+import { TransferDrawer } from "../screens/TransferDrawer";
+import { type CryptoCurrency, getCryptoCurrencyById } from "@domain/entity-currency-crypto";
+import { genAccount } from "@ledgerhq/live-common/mock/account";
+import type { Account } from "@ledgerhq/types-live";
+import { State } from "~/reducers/types";
+import { ScreenName } from "~/const";
+import { QUICK_ACTIONS_TEST_IDS } from "../testIds";
+
+type TestStackParamList = { [ScreenName.Portfolio]: undefined };
+
+const Stack = createNativeStackNavigator<TestStackParamList>();
+
+const QuickActionsTestScreen = () => (
+  <>
+    <QuickActionsCtas />
+    <TransferDrawer />
+  </>
+);
+
+export const TestQuickActionsWrapper = () => (
+  <Stack.Navigator initialRouteName={ScreenName.Portfolio}>
+    <Stack.Screen name={ScreenName.Portfolio} component={QuickActionsTestScreen} />
+  </Stack.Navigator>
+);
+
+export const mockBitcoinCurrency = getCryptoCurrencyById("bitcoin");
+export const mockEthereumCurrency = getCryptoCurrencyById("ethereum");
+
+export const createMockAccount = (currency: CryptoCurrency, id: string): Account => {
+  return genAccount(id, { currency, operationsSize: 3 });
+};
+
+export const overrideStateWithFunds = (state: State): State => {
+  const btcAccount = createMockAccount(mockBitcoinCurrency, "btc-1");
+  const ethAccount = createMockAccount(mockEthereumCurrency, "eth-1");
+
+  return {
+    ...state,
+    accounts: {
+      ...state.accounts,
+      active: [btcAccount, ethAccount],
+    },
+    settings: {
+      ...state.settings,
+      readOnlyModeEnabled: false,
+    },
+    featureFlags: {
+      ...state.featureFlags,
+      overrides: {
+        ptxServiceCtaExchangeDrawer: { enabled: true },
+        noah: { enabled: true },
+      },
+    },
+  };
+};
+
+export const overrideStateWithoutFunds = (state: State): State => ({
+  ...state,
+  accounts: {
+    ...state.accounts,
+    active: [],
+  },
+  settings: {
+    ...state.settings,
+    readOnlyModeEnabled: false,
+  },
+  featureFlags: {
+    ...state.featureFlags,
+    overrides: {
+      ptxServiceCtaExchangeDrawer: { enabled: true },
+      noah: { enabled: true },
+    },
+  },
+});
+
+export const overrideStateNoSigner = (state: State): State => ({
+  ...state,
+  accounts: {
+    ...state.accounts,
+    active: [],
+  },
+  settings: {
+    ...state.settings,
+    readOnlyModeEnabled: true,
+  },
+  featureFlags: {
+    ...state.featureFlags,
+    overrides: {
+      ptxServiceCtaExchangeDrawer: { enabled: true },
+      noah: { enabled: true },
+    },
+  },
+});
+
+export const overrideStateReadOnly = (state: State): State => {
+  const btcAccount = createMockAccount(mockBitcoinCurrency, "btc-1");
+
+  return {
+    ...state,
+    accounts: {
+      ...state.accounts,
+      active: [btcAccount],
+    },
+    settings: {
+      ...state.settings,
+      readOnlyModeEnabled: true,
+    },
+    featureFlags: {
+      ...state.featureFlags,
+      overrides: {
+        ptxServiceCtaExchangeDrawer: { enabled: true },
+        noah: { enabled: true },
+      },
+    },
+  };
+};
+
+const overrideStateWithFundsEN = (state: State): State => ({
+  ...overrideStateWithFunds(state),
+  settingsLanguage: { ...overrideStateWithFunds(state).settingsLanguage, language: "en" },
+});
+
+export const overrideStateWithTransferCopyVariant = withFlagOverrides(
+  {
+    llmTransferButtonCopyVariant: {
+      enabled: true,
+      params: {
+        variantId: "variant_a",
+        buttonLabel: "Move funds",
+        modalTitle: "Move your crypto",
+        rowReceiveTitle: "Get crypto",
+        rowSendTitle: "Send away",
+        rowCashToStableTitle: "Cash in",
+        rowCashToStableDescription: "Turn your cash into stablecoins.",
+      },
+    },
+  },
+  overrideStateWithFundsEN,
+);
+
+export const overrideStateWithTransferCopyDisabled = withFlagOverrides(
+  {
+    llmTransferButtonCopyVariant: {
+      enabled: false,
+      params: { variantId: "control" },
+    },
+  },
+  overrideStateWithFundsEN,
+);
+
+export const getCtaButtons = async () => {
+  const container = await screen.findByTestId(QUICK_ACTIONS_TEST_IDS.ctas.container);
+  return {
+    container,
+    transferButton: within(container).getByRole("button", { name: /transfer/i }),
+    swapButton: within(container).getByRole("button", { name: /swap/i }),
+    buyButton: within(container).getByRole("button", { name: /buy/i }),
+  };
+};
+
+export const getNoSignerCtaButtons = async () => {
+  const container = await screen.findByTestId(QUICK_ACTIONS_TEST_IDS.ctas.container);
+  return {
+    container,
+    connectButton: within(container).getByRole("button", { name: /connect/i }),
+    buyLedgerButton: within(container).getByRole("button", { name: /buy a ledger/i }),
+  };
+};

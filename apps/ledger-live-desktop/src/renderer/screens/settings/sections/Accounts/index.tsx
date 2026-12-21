@@ -1,0 +1,29 @@
+import React from "react";
+import { useTranslation } from "react-i18next";
+import { TrackScreen } from "@shared/analytics-react";
+import { SettingsSectionRow as Row, SettingsSectionBody as Body } from "../../SettingsSection";
+import HideEmptyTokenAccountsToggle from "./HideEmptyTokenAccountsToggle";
+import FilterTokenOperationsZeroAmount from "./FilterTokenOperationsZeroAmount";
+import Currencies from "./Currencies";
+import BlacklistedTokens from "./BlacklistedTokens";
+import DoNotAskAgainSkipMemo from "./DoNotAskAgainSkipMemo";
+
+export default function SectionAccounts() {
+  const { t } = useTranslation();
+
+  return (
+    <Body>
+      <TrackScreen category="Settings" name="Accounts" />
+      <Row
+        title={t("settings.accounts.hideEmptyTokens.title")}
+        desc={t("settings.accounts.hideEmptyTokens.desc")}
+      >
+        <HideEmptyTokenAccountsToggle />
+      </Row>
+      <FilterTokenOperationsZeroAmount />
+      <DoNotAskAgainSkipMemo />
+      <BlacklistedTokens />
+      <Currencies />
+    </Body>
+  );
+}

@@ -1,0 +1,58 @@
+{
+  "name": "@ledgerhq/live-signer-solana",
+  "version": "0.25.0",
+  "private": true,
+  "description": "Ledger Hardware Wallet Solana Application API",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "solana",
+    "NanoS",
+    "Blue",
+    "Hardware Wallet"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/live-signer-solana",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ledgerhq/coin-solana": "workspace:^",
+    "@ledgerhq/context-module": "catalog:",
+    "@ledgerhq/device-management-kit": "catalog:",
+    "@ledgerhq/device-signer-kit-solana": "catalog:",
+    "@ledgerhq/devices": "catalog:",
+    "@ledgerhq/live-env": "catalog:",
+    "@ledgerhq/hw-transport": "catalog:",
+    "bs58": "catalog:",
+    "rxjs": "catalog:"
+  },
+  "scripts": {
+    "lint": "oxlint ./src",
+    "lint:fix": "pnpm lint --fix",
+    "test": "jest"
+  },
+  "devDependencies": {
+    "@ledgerhq/disable-network-setup": "workspace:^",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@shared/env": "workspace:*",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "rimraf": "4.4.1",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "oxlint": "catalog:"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  }
+}

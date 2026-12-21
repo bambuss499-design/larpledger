@@ -1,0 +1,8 @@
+{
+  "name": "@shared/env",
+  "targets": {
+    "coverage": {
+      "dependsOn": ["^build"]
+    }
+  }
+}

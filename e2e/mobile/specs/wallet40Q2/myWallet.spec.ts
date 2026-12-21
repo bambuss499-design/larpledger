@@ -1,0 +1,49 @@
+import { Team } from "@ledgerhq/live-e2e-shared/enum/Team";
+import { setTeamOwner } from "@e2e/helpers/allure/allure-helper";
+
+const testConfig = {
+  tags: ["@NanoSP", "@LNS", "@NanoX", "@Stax", "@Flex", "@NanoGen5"],
+};
+
+setTeamOwner(Team.WALLET_XP);
+describe("My Wallet", () => {
+  beforeAll(async () => {
+    await app.init({ userdata: "speculos-x-other-account" });
+    await app.mainNavigation.waitForWallet40Ready();
+  });
+
+  beforeEach(async () => {
+    await app.mainNavigation.openPortfolioViaDeeplink();
+  });
+
+  testConfig.tags.forEach(tag => $Tag(tag));
+
+  $TmsLink("B2CQA-5405");
+  it("Open My Wallet from portfolio and earn", async () => {
+    await app.mainNavigation.expectPortfolioPageVisible();
+    await app.mainNavigation.openMyWallet();
+    await app.myWallet.tapHeaderBack();
+
+    await app.mainNavigation.expectPortfolioPageVisible();
+
+    await app.mainNavigation.tapWallet40Tab("earn");
+    await app.mainNavigation.expectEarnPageVisible();
+    await app.mainNavigation.openMyWallet();
+  });
+
+  $TmsLink("B2CQA-5426");
+  it("Access help from My Wallet", async () => {
+    await app.mainNavigation.openPortfolioViaDeeplink();
+    await app.mainNavigation.openMyWallet();
+    await app.myWallet.tapHelp();
+    await app.myWallet.expectHelpScreenVisible();
+  });
+
+  $TmsLink("B2CQA-5427");
+  it("Access settings from My Wallet", async () => {
+    await app.mainNavigation.openPortfolioViaDeeplink();
+    await app.mainNavigation.openMyWallet();
+    await app.myWallet.tapHeaderSettings();
+    await app.myWallet.expectSettingsScreenVisible();
+  });
+});

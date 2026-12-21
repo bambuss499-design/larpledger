@@ -1,0 +1,673 @@
+import React from "react";
+import { render, screen, waitFor, withFlagOverrides } from "tests/testSetup";
+import { server, http, HttpResponse } from "tests/server";
+import { MarketMockedResponse } from "tests/handlers/fixtures/market";
+import i18next from "~/renderer/i18n/init";
+import PortfolioPage from "../index";
+import type { Portfolio as PortfolioType } from "@ledgerhq/types-live";
+import { PortfolioView } from "../PortfolioView";
+import * as portfolioReact from "@ledgerhq/live-common/portfolio/portfolioReact";
+
+jest.mock("@ledgerhq/live-common/portfolio/portfolioReact", () => ({
+  ...jest.requireActual("@ledgerhq/live-common/portfolio/portfolioReact"),
+  usePortfolioThrottled: jest.fn(),
+}));
+import * as countervaluesReact from "@features/platform-market-countervalues";
+import { useNavigate } from "react-router";
+import { BTC_ACCOUNT, EMPTY_BTC_ACCOUNT } from "../../__mocks__/accounts.mock";
+import { createMockCategorizedAssets } from "@ledgerhq/asset-aggregation/mocks/categorizedAssets.mock";
+import { AFTER_ONBOARDING_STATE } from "~/renderer/reducers/settings";
+import { track } from "@shared/analytics";
+import { PORTFOLIO_TRACKING_PAGE_NAME } from "LLD/utils/constants";
+import { mockStocksResponse } from "@domain/api-aggregated-assets/mock/stocks";
+
+const MARKET_API_ENDPOINT = "https://countervalues.live.ledger.com/v3/markets";
+const DADA_API_ENDPOINT = "https://dada.api.ledger-test.com/v1/assets";
+
+const mockNavigate = jest.fn();
+
+jest.mock("@shared/analytics", () => ({
+  ...jest.requireActual("@shared/analytics"),
+  track: jest.fn(),
+}));
+
+// Prevent loading ESM-only @braze/web-sdk (pulled in by dynamic content hooks if imported)
+jest.mock("@braze/web-sdk", () => ({
+  getCachedContentCards: jest.fn(() => ({ cards: [] })),
+  logCardDismissal: jest.fn(),
+  logContentCardClick: jest.fn(),
+}));
+
+jest.mock("react-router", () => ({
+  ...jest.requireActual("react-router"),
+  useNavigate: jest.fn(() => mockNavigate),
+}));
+
+jest.mock("@ledgerhq/live-common/bridge/useAccountBridge", () => {
+  type AccountLike = { balance: { isZero: () => boolean } };
+  return {
+    useAccountBridge: jest.fn(),
+    useAccountBridgeOrNull: jest.fn(),
+    useAccountBridgeMany: jest.fn((accounts: AccountLike[]) =>
+      accounts.map(() => ({
+        isAccountEmpty: (a: AccountLike) => a.balance.isZero(),
+      })),
+    ),
+  };
+});
+
+const mockedUseNavigate = jest.mocked(useNavigate);
+
+jest.mock("~/renderer/screens/dashboard/components/SwapWebViewEmbedded", () => ({
+  __esModule: true,
+  default: () => <div data-testid="swap-webview-embedded">SwapWebViewEmbedded</div>,
+}));
+
+jest.mock("~/renderer/screens/dashboard/components/Banners/BannerSection", () => ({
+  __esModule: true,
+  default: () => <div data-testid="banner-section">BannerSection</div>,
+}));
+
+jest.mock("~/renderer/screens/dashboard/components/Banners/PortfolioBannerContent", () => ({
+  PortfolioBannerContent: () => (
+    <div data-testid="portfolio-banner-content">PortfolioBannerContent</div>
+  ),
+}));
+
+// Mock RampCatalog provider - returns all currencies as available
+jest.mock("@ledgerhq/live-common/platform/providers/RampCatalogProvider/useRampCatalog", () => ({
+  useRampCatalog: () => ({
+    isCurrencyAvailable: () => true,
+  }),
+}));
+
+// Mock swap currencies hook
+jest.mock("@ledgerhq/live-common/exchange/swap/hooks/index", () => ({
+  ...jest.requireActual("@ledgerhq/live-common/exchange/swap/hooks/index"),
+  useFetchCurrencyAll: () => ({
+    data: ["bitcoin", "ethereum", "solana"],
+    isLoading: false,
+    error: null,
+  }),
+}));
+
+let mockUsePortfolioThrottled: jest.MockedFunction<typeof portfolioReact.usePortfolioThrottled>;
+let mockUseCountervaluesPolling: jest.SpyInstance<
+  ReturnType<typeof countervaluesReact.useCountervaluesPolling>,
+  Parameters<typeof countervaluesReact.useCountervaluesPolling>
+>;
+let mockUseCountervaluesLoadStatus: jest.SpyInstance<
+  ReturnType<typeof countervaluesReact.useCountervaluesLoadStatus>,
+  Parameters<typeof countervaluesReact.useCountervaluesLoadStatus>
+>;
+
+const defaultPollingMock = {
+  poll: jest.fn(),
+  start: jest.fn(),
+  stop: jest.fn(),
+  wipe: jest.fn(),
+};
+
+const mockUseCategorizedAssetsFromPortfolio = jest.fn();
+
+jest.mock("LLD/hooks/useCategorizedAssets", () => ({
+  useCategorizedAssetsFromPortfolio: (...args: unknown[]) =>
+    mockUseCategorizedAssetsFromPortfolio(...args),
+}));
+
+const defaultCategorizedAssetsMock = () => ({
+  categorizedAssets: createMockCategorizedAssets({ stocks: [] }),
+  isLoadingStablecoinTickers: false,
+  stablecoinTickers: new Set<string>(),
+  isLoadingStocks: false,
+  isStocksError: false,
+});
+
+jest.mock("~/renderer/hooks/usePrice", () => {
+  const { getFiatCurrencyByTicker } = jest.requireActual("@domain/entity-currency-fiat");
+  const usd = getFiatCurrencyByTicker("USD");
+  return {
+    usePrice: () => ({
+      counterValue: null,
+      counterValueCurrency: usd,
+    }),
+  };
+});
+
+jest.mock("@features/platform-market-countervalues", () => ({
+  ...jest.requireActual("@features/platform-market-countervalues"),
+  useCalculate: () => undefined,
+}));
+
+const createPortfolioMock = (countervalueChange: {
+  percentage: number | null;
+  value: number;
+}): PortfolioType => ({
+  balanceHistory: [{ date: new Date(), value: 100000 }],
+  balanceAvailable: true,
+  availableAccounts: [],
+  unavailableCurrencies: [],
+  accounts: [],
+  range: "day",
+  histories: [],
+  countervalueReceiveSum: 0,
+  countervalueSendSum: 0,
+  countervalueChange,
+});
+
+const defaultPortfolioMock = createPortfolioMock({
+  percentage: 0.0542,
+  value: 5000,
+});
+
+describe("PortfolioView", () => {
+  const defaultProps = {
+    totalAccounts: 5,
+    totalOperations: 10,
+    totalCurrencies: 3,
+    hasExchangeBannerCTA: true,
+    shouldDisplayBorrowSection: false,
+    shouldDisplayPerpsEntryPoint: true,
+    shouldDisplayServicesEntryPoints: false,
+    shouldDisplayBrazePlacement: false,
+    t: i18next.t,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUsePortfolioThrottled = jest.mocked(portfolioReact.usePortfolioThrottled);
+    mockUseCountervaluesPolling = jest.spyOn(countervaluesReact, "useCountervaluesPolling");
+    mockUseCountervaluesLoadStatus = jest.spyOn(countervaluesReact, "useCountervaluesLoadStatus");
+    mockUseCountervaluesLoadStatus.mockReturnValue({ pending: false, error: null });
+    mockUsePortfolioThrottled.mockReturnValue(defaultPortfolioMock);
+    mockUseCountervaluesPolling.mockReturnValue(defaultPollingMock);
+    mockedUseNavigate.mockReturnValue(mockNavigate);
+    mockUseCategorizedAssetsFromPortfolio.mockReturnValue(defaultCategorizedAssetsMock());
+  });
+
+  afterEach(() => {
+    server.resetHandlers();
+  });
+
+  it("should render BannerSection and portfolio container", () => {
+    render(<PortfolioView {...defaultProps} />);
+    expect(screen.getByTestId("banner-section")).toBeVisible();
+    expect(screen.getByTestId("portfolio-container")).toBeVisible();
+  });
+
+  describe("Balance", () => {
+    it("should render Balance with total balance", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-balance")).toBeVisible();
+      expect(screen.getByTestId("portfolio-total-balance")).toBeVisible();
+    });
+
+    it("should navigate to analytics when clicking on balance", async () => {
+      const { user } = render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      await user.click(screen.getByTestId("portfolio-balance"));
+
+      expect(mockNavigate).toHaveBeenCalledWith("/analytics");
+    });
+
+    it("should render NoBalanceView when user has no accounts", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.getByTestId("no-balance-title")).toBeVisible();
+      expect(screen.queryByTestId("portfolio-balance")).toBeNull();
+    });
+
+    it("should render BalanceView when user has accounts but no funds", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [EMPTY_BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.queryByTestId("portfolio-balance")).toBeVisible();
+    });
+
+    it("should render NoDeviceView when no device has been onboarded", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+            lastSeenDevice: null,
+          },
+        },
+      });
+
+      expect(screen.getByTestId("no-device-title")).toBeVisible();
+      expect(screen.queryByTestId("portfolio-balance")).toBeNull();
+      expect(screen.queryByTestId("no-balance-title")).toBeNull();
+    });
+
+    it("should render NoDeviceView when user completed lazy onboarding without a device", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+            lastSeenDevice: null,
+          },
+        },
+      });
+
+      expect(screen.getByTestId("no-device-title")).toBeVisible();
+      expect(screen.queryByTestId("portfolio-balance")).toBeNull();
+    });
+    it("should display discreet placeholders when discreet mode is enabled", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          settingsSecurity: { hideBalance: true },
+        },
+      });
+
+      const balanceElement = screen.getByTestId("portfolio-total-balance");
+      expect(balanceElement).toHaveTextContent("••••");
+      expect(balanceElement).not.toHaveTextContent("$1,000.00");
+    });
+
+    it("should render Balance with total balance and show actual amount when discreet mode is disabled", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          settingsSecurity: { hideBalance: false },
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-balance")).toBeVisible();
+      const balanceElement = screen.getByTestId("portfolio-total-balance");
+      // TODO: Update once lumen releases a fix for the DisplayAmount animation
+      // See LIVE-26796
+      expect(balanceElement).toHaveAttribute("aria-label", "$ 1,000.00");
+      expect(balanceElement).not.toHaveTextContent("••••"); // Ensure no placeholders
+    });
+
+    it("should display loading state when countervalues are being polled", () => {
+      mockUseCountervaluesLoadStatus.mockReturnValue({ pending: true, error: null });
+
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          ...withFlagOverrides({
+            lwdWallet40: {
+              enabled: true,
+            },
+          }),
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-balance")).toBeVisible();
+    });
+
+    it("should display placeholder when balance is not yet available", () => {
+      mockUsePortfolioThrottled.mockReturnValue({
+        ...defaultPortfolioMock,
+        balanceAvailable: false,
+        balanceHistory: [],
+      });
+
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          ...withFlagOverrides({
+            lwdWallet40: {
+              enabled: true,
+            },
+          }),
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-balance")).toBeVisible();
+      expect(screen.getByTestId("portfolio-placeholder-balance")).toBeVisible();
+      expect(screen.queryByTestId("portfolio-trend")).toBeNull();
+    });
+  });
+
+  describe("Trend", () => {
+    it("should render Trend with positive percentage and display separator with Today label", () => {
+      mockUsePortfolioThrottled.mockReturnValue(
+        createPortfolioMock({ percentage: 0.0542, value: 5000 }),
+      );
+
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-trend")).toBeVisible();
+      expect(screen.getByText("+5.42%")).toBeVisible();
+      expect(screen.getByText(/today/i)).toBeVisible();
+    });
+
+    it("should render Trend with negative percentage", () => {
+      mockUsePortfolioThrottled.mockReturnValue(
+        createPortfolioMock({ percentage: -0.0315, value: -3000 }),
+      );
+
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-trend")).toBeVisible();
+      expect(screen.getByText("-3.15%")).toBeVisible();
+    });
+
+    it("should show 0% when percentage is zero", () => {
+      mockUsePortfolioThrottled.mockReturnValue(createPortfolioMock({ percentage: 0, value: 0 }));
+
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          accounts: [BTC_ACCOUNT],
+          settings: AFTER_ONBOARDING_STATE,
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-trend")).toBeVisible();
+      expect(screen.getByTestId("portfolio-trend-percentage")).toBeVisible();
+      expect(screen.getByText("0.00%")).toBeVisible();
+      expect(screen.getByText(/today/i)).toBeVisible();
+    });
+  });
+
+  describe("MarketBanner", () => {
+    it("should render MarketBanner with trending assets when API returns data", async () => {
+      server.use(
+        http.get(MARKET_API_ENDPOINT, () => {
+          return HttpResponse.json(MarketMockedResponse.marketList);
+        }),
+      );
+
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("trending-assets-list")).toBeVisible();
+      });
+
+      expect(screen.getByText("Market")).toBeVisible();
+    });
+
+    it("should render MarketBanner skeleton while loading", () => {
+      server.use(
+        http.get(MARKET_API_ENDPOINT, async () => {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          return HttpResponse.json(MarketMockedResponse.marketList);
+        }),
+      );
+
+      render(<PortfolioView {...defaultProps} />);
+
+      expect(screen.getByTestId("skeleton-list")).toBeVisible();
+    });
+
+    it("should render MarketBanner error state when API fails", async () => {
+      server.use(
+        http.get(MARKET_API_ENDPOINT, () => {
+          return HttpResponse.error();
+        }),
+      );
+
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("generic-error")).toBeVisible();
+      });
+    });
+  });
+
+  describe("QuickActions", () => {
+    it("should render QuickActions", () => {
+      render(<PortfolioView {...defaultProps} />);
+      expect(screen.getByTestId("quick-actions-actions-list")).toBeVisible();
+    });
+  });
+
+  describe("Perps Entry Point", () => {
+    it("should show perps entry point when feature flag is enabled", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          ...withFlagOverrides({
+            ptxPerpsLiveApp: {
+              enabled: true,
+            },
+          }),
+        },
+      });
+
+      expect(screen.getByTestId("portfolio-perps-entry-point")).toBeVisible();
+    });
+
+    it("should hide perps entry point when feature flag is disabled", () => {
+      render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          ...withFlagOverrides({
+            ptxPerpsLiveApp: {
+              enabled: false,
+            },
+          }),
+        },
+      });
+
+      expect(screen.queryByTestId("portfolio-perps-entry-point")).toBeNull();
+    });
+
+    it("should track and navigate when clicking perps entry point", async () => {
+      const { user } = render(<PortfolioView {...defaultProps} />, {
+        initialState: {
+          settings: {
+            ...AFTER_ONBOARDING_STATE,
+          },
+          ...withFlagOverrides({
+            ptxPerpsLiveApp: {
+              enabled: true,
+            },
+          }),
+        },
+      });
+
+      await user.click(screen.getByTestId("portfolio-perps-subheader-row"));
+
+      expect(track).toHaveBeenCalledWith("button_clicked", {
+        button: "perps_entry_point",
+        flow: "perps",
+        page: PORTFOLIO_TRACKING_PAGE_NAME,
+      });
+      expect(mockNavigate).toHaveBeenCalledWith("/perps");
+    });
+  });
+
+  describe("Services Entry Points", () => {
+    function renderPortfolioWithServices() {
+      return render(
+        <PortfolioView
+          {...defaultProps}
+          shouldDisplayPerpsEntryPoint={false}
+          shouldDisplayServicesEntryPoints
+        />,
+        {
+          initialState: {
+            settings: {
+              ...AFTER_ONBOARDING_STATE,
+            },
+            ...withFlagOverrides({
+              entryPointsServices: { enabled: true, params: { services: ["borrow", "perps"] } },
+              ptxPerpsLiveApp: { enabled: true },
+              ptxBorrowLiveApp: { enabled: true },
+            }),
+          },
+        },
+      );
+    }
+
+    it("should render the services between the crypto and stablecoin sections", async () => {
+      renderPortfolioWithServices();
+
+      const services = await screen.findByTestId("portfolio-services-entry-points");
+
+      expect(screen.getByTestId("cryptos-section").compareDocumentPosition(services)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      expect(services.compareDocumentPosition(screen.getByTestId("stablecoins-section"))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+
+    it("should track the click on Crypto Loan", async () => {
+      const { user } = renderPortfolioWithServices();
+
+      await user.click(await screen.findByText("Crypto Loan"));
+
+      expect(track).toHaveBeenCalledWith("button_clicked", {
+        button: "borrow_entry_point",
+        flow: "borrow",
+        page: PORTFOLIO_TRACKING_PAGE_NAME,
+      });
+    });
+
+    it("should navigate to borrow with the return path when clicking Crypto Loan", async () => {
+      const { user } = renderPortfolioWithServices();
+
+      await user.click(await screen.findByText("Crypto Loan"));
+
+      expect(mockNavigate).toHaveBeenCalledWith("/borrow", {
+        state: { returnTo: expect.any(String) },
+      });
+    });
+
+    it("should navigate to perps when clicking perps", async () => {
+      const { user } = renderPortfolioWithServices();
+
+      await user.click(await screen.findByText("Perps"));
+
+      expect(mockNavigate).toHaveBeenCalledWith("/perps");
+    });
+  });
+
+  it("should not render legacy dashboard components (FeaturedButtons, BalanceSummary)", () => {
+    render(<PortfolioView {...defaultProps} />);
+    expect(screen.queryByTestId("featured-buttons")).toBeNull();
+    expect(screen.queryByTestId("balance-summary")).toBeNull();
+  });
+
+  describe("AssetSection", () => {
+    it("should render Assets section", async () => {
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Bitcoin")).toBeVisible();
+      });
+
+      expect(screen.queryByText("Crypto")).toBeVisible();
+      expect(screen.queryByText("Stablecoins")).toBeVisible();
+    });
+  });
+
+  describe("AddAccount CTA", () => {
+    it("should not render AddAccount CTA when user has accounts", () => {
+      render(<PortfolioView {...defaultProps} totalAccounts={3} />);
+
+      expect(screen.queryByTestId("portfolio-add-account-button")).toBeNull();
+    });
+
+    it("should not render AddAccount CTA when user has zero accounts", () => {
+      render(<PortfolioView {...defaultProps} totalAccounts={0} />);
+
+      expect(screen.queryByTestId("portfolio-add-account-button")).toBeNull();
+    });
+  });
+
+  describe("CryptoAddressesBanner", () => {
+    it("should render crypto-addresses-banner", async () => {
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crypto-addresses-banner")).toBeVisible();
+      });
+    });
+  });
+
+  describe("AssetDiscoverability", () => {
+    it("should render Stocks discovery section when the user holds no stocks", async () => {
+      server.use(http.get(DADA_API_ENDPOINT, () => HttpResponse.json(mockStocksResponse)));
+
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("stock-item-ticker-aaplx")).toBeVisible();
+      });
+
+      expect(screen.getByTestId("stocks-section")).toBeVisible();
+      expect(screen.getByTestId("stocks-explore")).toBeVisible();
+    });
+
+    it("should render owned stocks as an asset table when user holds stocks", async () => {
+      const aaplx = mockStocksResponse.cryptoOrTokenCurrencies["solana/spl/applex"];
+      mockUseCategorizedAssetsFromPortfolio.mockReturnValue({
+        ...defaultCategorizedAssetsMock(),
+        categorizedAssets: createMockCategorizedAssets({
+          stocks: [
+            {
+              currency: aaplx,
+              balance: 100_000_000,
+              value: 226.4,
+              distribution: 0.5,
+              accounts: [],
+            },
+          ],
+        }),
+      });
+
+      render(<PortfolioView {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("w40-asset-row-apple-xstock-solanasplapplex")).toBeVisible();
+      });
+
+      expect(screen.getByTestId("stocks-section")).toBeVisible();
+      expect(screen.queryByTestId("stocks-explore")).toBeNull();
+    });
+  });
+});

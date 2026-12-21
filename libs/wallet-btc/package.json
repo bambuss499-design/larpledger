@@ -1,0 +1,113 @@
+{
+  "name": "@ledgerhq/wallet-btc",
+  "version": "2.1.0",
+  "description": "Ledger shared UTXO wallet engine (Bitcoin & forks): xpub scanning, coin-selection, storage, address crypto",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "btc",
+    "Bitcoin",
+    "UTXO",
+    "wallet-btc",
+    "Hardware Wallet"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/wallet-btc",
+  "publishConfig": {
+    "access": "public"
+  },
+  "typesVersions": {
+    "*": {
+      "lib/*": [
+        "lib/*"
+      ],
+      "lib-es/*": [
+        "lib-es/*"
+      ],
+      "*": [
+        "lib/*"
+      ]
+    }
+  },
+  "exports": {
+    "./lib/*": "./lib/*.js",
+    "./lib-es/*": "./lib-es/*.js",
+    "./*": {
+      "@ledgerhq/source": "./src/*.ts",
+      "require": "./lib/*.js",
+      "default": "./lib-es/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ledgerhq/coin-module-framework": "catalog:",
+    "@ledgerhq/live-network": "catalog:",
+    "@noble/curves": "catalog:",
+    "@noble/hashes": "catalog:",
+    "axios": "catalog:",
+    "bchaddrjs": "^0.5.2",
+    "bech32": "^1.1.3",
+    "bignumber.js": "^9.1.2",
+    "bitcoinjs-lib": "catalog:",
+    "bs58": "catalog:",
+    "bs58check": "catalog:",
+    "coininfo": "^5.1.0",
+    "invariant": "^2.2.2",
+    "lodash": "catalog:",
+    "varuint-bitcoin": "^2.0.1"
+  },
+  "devDependencies": {
+    "@bitcoinerlab/secp256k1": "catalog:",
+    "@ledgerhq/disable-network-setup": "workspace:^",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@ledgerhq/wallet-framework-test-setup": "workspace:^",
+    "@support/jest": "workspace:*",
+    "@support/lint": "workspace:*",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/bchaddrjs": "0.4.3",
+    "@types/invariant": "2.2.37",
+    "@types/jest": "catalog:",
+    "@types/lodash": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "bip32": "4.0.0",
+    "bip39": "catalog:",
+    "ecpair": "3.0.2",
+    "jest": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "rimraf": "catalog:",
+    "typescript": "catalog:"
+  },
+  "files": [
+    "lib",
+    "lib-es",
+    "src",
+    "types",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "clean": "rimraf lib lib-es",
+    "build": "tsc --project tsconfig.build.json && tsc --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "coverage": "jest --coverage",
+    "prewatch": "pnpm build",
+    "watch": "tsc --watch --project tsconfig.build.json",
+    "watch:es": "tsc --watch --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "lint": "oxlint src",
+    "lint:fix": "oxfmt src && oxlint src --fix --quiet",
+    "test": "jest",
+    "test-integ": "jest --config=jest.integ.config.js",
+    "test:debug": "node --inspect-brk ./node_modules/jest/bin/jest.js --runInBand",
+    "typecheck": "tsc --noEmit --customConditions node",
+    "format": "oxfmt src",
+    "format:check": "oxfmt src --check"
+  }
+}

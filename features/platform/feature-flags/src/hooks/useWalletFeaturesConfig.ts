@@ -1,0 +1,66 @@
+import { useMemo } from "react";
+import type { Features } from "@shared/feature-flags";
+import { useFeature } from "../hooks/useFeature";
+
+/**
+ * Hook for wallet4.0 configuration. Works for both desktop (lwdWallet40)
+ * and mobile (lwmWallet40).
+ *
+ * @param platform
+ * The platform to get the feature flag for ("desktop" or "mobile")
+ *
+ * @returns
+ * Configuration object with boolean flags for each feature
+ */
+export function useWalletFeaturesConfig(platform: WalletPlatform): WalletFeaturesConfig {
+  const featureFlagKey = FEATURE_FLAG_KEYS[platform];
+  const walletFeatureFlag = useFeature(featureFlagKey);
+
+  return useMemo(() => {
+    const isEnabled = walletFeatureFlag?.enabled ?? false;
+    // `Wallet40Params` is the symmetric contract for both lwdWallet40 and lwmWallet40.
+    // The two Zod schemas in @shared/feature-flags happen to declare slightly
+    // different field sets, so we narrow against the unified type here.
+    const params: Wallet40Params | undefined = walletFeatureFlag?.params;
+
+    return {
+      isEnabled,
+      shouldUseLazyOnboarding: isEnabled && Boolean(params?.lazyOnboarding),
+      shouldDisplayBrazePlacement: isEnabled && Boolean(params?.brazePlacement),
+      shouldDisplayEarnUpselling: isEnabled && Boolean(params?.earnUpselling),
+      shouldDisplayEarnSimulator: isEnabled && Boolean(params?.earnSimulator),
+    };
+  }, [walletFeatureFlag]);
+}
+
+/** Keys for the wallet feature flags */
+export const FEATURE_FLAG_KEYS = {
+  desktop: "lwdWallet40",
+  mobile: "lwmWallet40",
+} as const;
+
+/** Type for the wallet platform (desktop or mobile) */
+export type WalletPlatform = "desktop" | "mobile";
+
+/**
+ * Symmetric, all-optional union of `lwdWallet40` and `lwmWallet40` params,
+ * derived from the Zod registry in `@shared/feature-flags`. Keeping this
+ * derived (rather than hand-written) means new params show up automatically
+ * once the Zod schemas declare them.
+ */
+export type Wallet40Params = Partial<Features["lwdWallet40"]["params"]> &
+  Partial<Features["lwmWallet40"]["params"]>;
+
+/** Config interface with boolean getters for each param */
+export interface WalletFeaturesConfig {
+  /** Whether the feature flag is enabled */
+  readonly isEnabled: boolean;
+  /** Whether onboarding should skip device setup and open portfolio in read-only mode */
+  readonly shouldUseLazyOnboarding: boolean;
+  /** Whether to show Braze content cards as ContentBanner (e.g. action cards on portfolio, mobile only) */
+  readonly shouldDisplayBrazePlacement: boolean;
+  /** Whether to show the Earn Upselling component */
+  readonly shouldDisplayEarnUpselling: boolean;
+  /** Whether to show the Earn Simulator component */
+  readonly shouldDisplayEarnSimulator: boolean;
+}

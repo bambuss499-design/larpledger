@@ -1,0 +1,143 @@
+name: "[Desktop] - Build - Called"
+
+on:
+  workflow_call:
+    inputs:
+      include-macos:
+        description: "Also build macOS on the general-pool Mac runners. Only the scheduled build sets it."
+        type: boolean
+        required: false
+        default: false
+      skip-artifact-upload:
+        description: "Skip uploading the built app. Set at the merge gate, where nothing consumes it."
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      AWS_ACCOUNT_ID_PROD:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_BRANCH:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_DEVELOP:
+        required: true
+      AWS_CACHE_REGION:
+        required: true
+      AWS_CACHE_ROLE_NAME:
+        required: true
+      CARD_BAANX_API_URL:
+        required: false
+      CARD_BAANX_CLIENT_KEY:
+        required: false
+      CARD_BAANX_HOSTED_UI:
+        required: false
+      CARD_OAUTH_REDIRECT_URI:
+        required: false
+      NX_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: |
+          If you run this manually, and want to run on a PR, the correct ref should be refs/pull/{PR_NUMBER}/merge to
+          have the "normal" scenario involving checking out a merge commit between your branch and the base branch.
+          If you want to run only on a branch or specific commit, you can use either the sha or the branch name instead (prefer the first verion for PRs).
+        type: string
+        required: false
+      login:
+        description: The GitHub username that triggered the workflow
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-desktop-app:
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        config: >-
+          ${{ fromJSON(inputs.include-macos
+          && '[{"name":"Linux","os":"ledger-wallet-4cpu-aws-public-cached","image":"linux-x86_64.AppImage","output-name":"linux"},{"name":"macOS","os":["macOS","ARM64","general-pool"],"image":"mac.dmg","output-name":"mac"}]'
+          || '[{"name":"Linux","os":"ledger-wallet-4cpu-aws-public-cached","image":"linux-x86_64.AppImage","output-name":"linux"}]') }}
+    name: "${{ matrix.config.name }} Build"
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 20
+    outputs:
+      linux: ${{ steps.status.outputs.Linux }}
+      mac: ${{ steps.status.outputs.macOS }}
+
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup git user
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-git-user@develop
+
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: Build desktop
+        id: build-desktop
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-build-desktop@develop
+        with:
+          os: ${{ matrix.config.output-name }}
+
+      - name: Build the app
+        id: build-app
+        env:
+          CARD_BAANX_API_URL: ${{ secrets.CARD_BAANX_API_URL }}
+          CARD_BAANX_CLIENT_KEY: ${{ secrets.CARD_BAANX_CLIENT_KEY }}
+          CARD_BAANX_HOSTED_UI: ${{ secrets.CARD_BAANX_HOSTED_UI }}
+          CARD_OAUTH_REDIRECT_URI: ${{ secrets.CARD_OAUTH_REDIRECT_URI }}
+        run: pnpm exec nx run ledger-live-desktop:build
+
+      - name: Upload ${{ matrix.config.name }} app
+        if: ${{ !inputs.skip-artifact-upload }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build-desktop.outputs.version }}-${{ matrix.config.image }}
+          path: ${{ github.workspace }}/apps/ledger-live-desktop/dist/ledger-live-desktop-${{ steps.build-desktop.outputs.version }}-${{ matrix.config.image }}
+
+      - name: Validate electron-builder.yml
+        if: ${{ matrix.config.name == 'Linux' && !cancelled() }}
+        working-directory: apps/ledger-live-desktop
+        run: npx electron-builder --linux --dir --config electron-builder.yml -c.directories.output=${{ runner.temp }}/eb-configcheck --publish never
+
+      - name: Validate electron-builder-nightly.yml
+        if: ${{ matrix.config.name == 'Linux' && !cancelled() }}
+        working-directory: apps/ledger-live-desktop
+        run: npx electron-builder --linux --dir --config electron-builder-nightly.yml -c.directories.output=${{ runner.temp }}/eb-configcheck --publish never
+
+      - name: Validate electron-builder-pre.yml
+        if: ${{ matrix.config.name == 'Linux' && !cancelled() }}
+        working-directory: apps/ledger-live-desktop
+        run: npx electron-builder --linux --dir --config electron-builder-pre.yml -c.directories.output=${{ runner.temp }}/eb-configcheck --publish never
+
+      - name: Push status
+        id: status
+        shell: bash
+        if: ${{ !cancelled() }}
+        run: echo "${{ matrix.config.name }}=${{ steps.build-app.outcome }}" >> $GITHUB_OUTPUT

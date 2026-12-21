@@ -1,0 +1,91 @@
+import React, { useEffect } from "react";
+import { MarketItemPerformer } from "@ledgerhq/live-common/market/utils/index";
+import { useDispatch, useSelector } from "~/context/hooks";
+import { selectMarketBannerRanking, setMarketBannerRanking } from "~/reducers/marketBanner";
+import { starredMarketCoinsSelector } from "~/reducers/settings";
+import useMarketBannerViewModel from "./hooks/useMarketBannerViewModel";
+import {
+  usePerformersBannerItems,
+  useFavoritesBannerItems,
+  useTrendingBannerItems,
+} from "./hooks/useMarketBannerData";
+import MarketBannerView from "./components/MarketBannerView";
+import { MarketBannerProps } from "./types";
+import type { MarketBannerRanking } from "~/reducers/types";
+
+type MarketBannerSurfaceProps = MarketBannerProps & {
+  items: MarketItemPerformer[];
+  isError: boolean;
+};
+
+const MarketBannerSurface = ({ items, isError, testID }: MarketBannerSurfaceProps) => {
+  const {
+    range,
+    bannerFilter,
+    moodIndexAvailable,
+    onTilePress,
+    onViewAllPress,
+    onSectionTitlePress,
+  } = useMarketBannerViewModel();
+
+  return (
+    <MarketBannerView
+      items={items}
+      isError={isError}
+      range={range}
+      bannerFilter={bannerFilter}
+      moodIndexAvailable={moodIndexAvailable}
+      onTilePress={onTilePress}
+      onViewAllPress={onViewAllPress}
+      onSectionTitlePress={onSectionTitlePress}
+      testID={testID}
+    />
+  );
+};
+
+const PerformersBanner = ({
+  ranking,
+  testID,
+}: { ranking: MarketBannerRanking } & MarketBannerProps) => {
+  const { items, isError } = usePerformersBannerItems(ranking);
+  return <MarketBannerSurface items={items} isError={isError} testID={testID} />;
+};
+
+const FavoritesBanner = ({ testID }: MarketBannerProps) => {
+  const { items, isError } = useFavoritesBannerItems();
+  return <MarketBannerSurface items={items} isError={isError} testID={testID} />;
+};
+
+const TrendingBanner = ({ testID }: MarketBannerProps) => {
+  const trending = useTrendingBannerItems();
+  // If the trending endpoint fails, fall back to gainers (sort "asc") so the banner never breaks.
+  const fallback = usePerformersBannerItems("trending", { skip: !trending.isError });
+  const { items, isError } = trending.isError ? fallback : trending;
+  return <MarketBannerSurface items={items} isError={isError} testID={testID} />;
+};
+
+const MarketBannerContent = ({ testID }: MarketBannerProps) => {
+  const dispatch = useDispatch();
+  const ranking = useSelector(selectMarketBannerRanking);
+  const hasStarred = useSelector(starredMarketCoinsSelector).length > 0;
+
+  useEffect(() => {
+    if (ranking === "favorites" && !hasStarred) {
+      dispatch(setMarketBannerRanking("trending"));
+    }
+  }, [dispatch, ranking, hasStarred]);
+
+  if (ranking === "favorites" && hasStarred) {
+    return <FavoritesBanner testID={testID} />;
+  }
+  if (ranking === "trending") {
+    return <TrendingBanner testID={testID} />;
+  }
+  return <PerformersBanner ranking={ranking} testID={testID} />;
+};
+
+const MarketBanner = ({ testID }: MarketBannerProps) => {
+  return <MarketBannerContent testID={testID} />;
+};
+
+export default React.memo(MarketBanner);

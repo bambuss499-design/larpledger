@@ -1,0 +1,35 @@
+import { lintPrTitle } from "../commitlint.ts";
+import { isMergeConflictsPr, stripPlatformPrefix } from "../pull-request.ts";
+
+async function validatePrTitle() {
+  if (isMergeConflictsPr(danger.github.pr.title)) return;
+
+  const report = await lintPrTitle(stripPlatformPrefix(danger.github.pr.title));
+
+  const { errors, input, valid, warnings } = report;
+
+  errors.forEach(({ message }) => {
+    fail(message);
+  });
+
+  warnings.forEach(({ message }) => {
+    warn(message);
+  });
+
+  if (!valid) {
+    markdown(
+      `# PR title does not follow the repository conventions\n\n` +
+        `**Got:** \`${input}\`\n\n` +
+        `**Expected structure:** \n` +
+        `- \`<type>(<scope>): <description>\` or \n` +
+        `- \`<type>(<scope>): <description> (LIVE-XXXX)\`\n\n` +
+        `**Examples:** \n` +
+        `- \`feat(ui): add dark mode toggle (LIVE-1234)\`\n` +
+        `- \`fix(swap): resolve transaction signing issue\`\n` +
+        `- \`ci(lint): harmonize git guidelines (LIVE-27608)\`\n\n` +
+        `See [Git conventions](https://github.com/LedgerHQ/ledger-live/blob/develop/docs/contributing/git-conventions.md).\n\n`,
+    );
+  }
+}
+
+export default validatePrTitle;

@@ -1,0 +1,19 @@
+{
+    "type": "TokenCurrency",
+    "id": "ethereum/erc20/0x_project",
+    "ledgerSignature": "304402200ae8634c22762a8ba41d2acb1e068dcce947337c6dd984f13b820d396176952302203306a49d8a6c35b11a61088e1570b3928ca3a0db6bd36f577b5ef87628561ff7",
+    "contractAddress": "0xE41d2489571d322189246DaFA5ebDe1F4699F498",
+    "parentCurrencyId": "ethereum",
+    "tokenType": "erc20",
+    "name": "0x Project",
+    "ticker": "ZRX",
+    "delisted": false,
+    "disableCountervalue": false,
+    "units": [
+        {
+            "name": "0x Project",
+            "code": "ZRX",
+            "magnitude": 18
+        }
+    ]
+}

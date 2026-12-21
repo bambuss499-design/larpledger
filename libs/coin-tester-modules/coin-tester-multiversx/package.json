@@ -1,0 +1,66 @@
+{
+  "name": "@ledgerhq/coin-tester-multiversx",
+  "version": "0.5.2",
+  "private": true,
+  "description": "Ledger MultiversX Coin Tester",
+  "main": "src/scenarii.test.ts",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "MultiversX",
+    "Testing"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/coin-tester-modules/coin-tester-multiversx",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "license": "Apache-2.0",
+  "scripts": {
+    "lint": "oxlint src",
+    "lint:fix": "oxfmt src && oxlint src --fix --quiet",
+    "format": "oxfmt src",
+    "format:check": "oxfmt src --check",
+    "typecheck": "tsc --noEmit --customConditions node",
+    "start": "pnpm jest --runTestsByPath src/*.test.ts --runInBand"
+  },
+  "dependencies": {
+    "@ledgerhq/coin-multiversx": "workspace:^",
+    "@ledgerhq/coin-tester": "workspace:^",
+    "@ledgerhq/ledger-wallet-framework": "workspace:^",
+    "@ledgerhq/live-common": "workspace:^",
+    "@ledgerhq/live-config": "catalog:",
+    "@ledgerhq/types-live": "workspace:^",
+    "@multiversx/sdk-core": "^13.7.0",
+    "bignumber.js": "^9",
+    "bip39": "catalog:",
+    "docker-compose": "^1",
+    "msw": "catalog:"
+  },
+  "devDependencies": {
+    "@ledgerhq/wallet-framework-test-setup": "workspace:^",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "rimraf": "5.0.10",
+    "@swc/jest": "catalog:",
+    "@swc/core": "catalog:",
+    "typescript": "catalog:",
+    "oxlint": "catalog:",
+    "oxfmt": "catalog:",
+    "@typescript/native": "catalog:"
+  },
+  "nx": {
+    "targets": {
+      "build": {
+        "executor": "nx:noop"
+      }
+    }
+  }
+}

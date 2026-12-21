@@ -1,0 +1,204 @@
+{
+  "name": "@ledgerhq/coin-sui",
+  "version": "3.1.0",
+  "description": "Ledger Sui Coin integration",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "Sui"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/coin-modules/coin-sui",
+  "publishConfig": {
+    "access": "public"
+  },
+  "typesVersions": {
+    "*": {
+      "lib/*": [
+        "lib/*"
+      ],
+      "lib-es/*": [
+        "lib-es/*"
+      ],
+      "api": [
+        "lib/api/index"
+      ],
+      "logic": [
+        "lib/logic/index"
+      ],
+      "*": [
+        "lib/*",
+        "lib/api/*",
+        "lib/bridge/*",
+        "lib/logic/*",
+        "lib/signer/*",
+        "lib/test/*",
+        "lib/types/*"
+      ]
+    }
+  },
+  "exports": {
+    "./lib/*": "./lib/*.js",
+    "./lib-es/*": "./lib-es/*.js",
+    "./config": {
+      "@ledgerhq/source": "./src/config.ts",
+      "require": "./lib/config.js",
+      "default": "./lib-es/config.js"
+    },
+    "./tuning": {
+      "@ledgerhq/source": "./src/tuning.ts",
+      "require": "./lib/tuning.js",
+      "default": "./lib-es/tuning.js"
+    },
+    "./errors": {
+      "@ledgerhq/source": "./src/errors.ts",
+      "require": "./lib/errors.js",
+      "default": "./lib-es/errors.js"
+    },
+    "./api": {
+      "@ledgerhq/source": "./src/api/index.ts",
+      "require": "./lib/api/index.js",
+      "default": "./lib-es/api/index.js"
+    },
+    "./formatters": {
+      "@ledgerhq/source": "./src/bridge/formatters.ts",
+      "require": "./lib/bridge/formatters.js",
+      "default": "./lib-es/bridge/formatters.js"
+    },
+    "./logic": {
+      "@ledgerhq/source": "./src/logic/index.ts",
+      "require": "./lib/logic/index.js",
+      "default": "./lib-es/logic/index.js"
+    },
+    "./preload": {
+      "@ledgerhq/source": "./src/bridge/preload.ts",
+      "require": "./lib/bridge/preload.js",
+      "default": "./lib-es/bridge/preload.js"
+    },
+    "./getStakingExtraByDigest": {
+      "@ledgerhq/source": "./src/bridge/getStakingExtraByDigest.ts",
+      "require": "./lib/bridge/getStakingExtraByDigest.js",
+      "default": "./lib-es/bridge/getStakingExtraByDigest.js"
+    },
+    "./serialization": {
+      "@ledgerhq/source": "./src/bridge/serialization.ts",
+      "require": "./lib/bridge/serialization.js",
+      "default": "./lib-es/bridge/serialization.js"
+    },
+    "./signer": {
+      "@ledgerhq/source": "./src/signer/index.ts",
+      "require": "./lib/signer/index.js",
+      "default": "./lib-es/signer/index.js"
+    },
+    "./signer/*": {
+      "@ledgerhq/source": "./src/signer/*.ts",
+      "require": "./lib/signer/*.js",
+      "default": "./lib-es/signer/*.js"
+    },
+    "./transaction": {
+      "@ledgerhq/source": "./src/bridge/transaction.ts",
+      "require": "./lib/bridge/transaction.js",
+      "default": "./lib-es/bridge/transaction.js"
+    },
+    "./types": {
+      "@ledgerhq/source": "./src/types/index.ts",
+      "require": "./lib/types/index.js",
+      "default": "./lib-es/types/index.js"
+    },
+    "./types/*": {
+      "@ledgerhq/source": "./src/types/*.ts",
+      "require": "./lib/types/*.js",
+      "default": "./lib-es/types/*.js"
+    },
+    "./test/*": {
+      "@ledgerhq/source": "./src/test/*.ts",
+      "require": "./lib/test/*.js",
+      "default": "./lib-es/test/*.js"
+    },
+    "./utils": {
+      "@ledgerhq/source": "./src/bridge/utils.ts",
+      "require": "./lib/bridge/utils.js",
+      "default": "./lib-es/bridge/utils.js"
+    },
+    "./constants": {
+      "@ledgerhq/source": "./src/constants.ts",
+      "require": "./lib/constants.js",
+      "default": "./lib-es/constants.js"
+    },
+    "./uiConfig": {
+      "require": "./lib/uiConfig.js",
+      "default": "./lib-es/uiConfig.js"
+    },
+    ".": {
+      "@ledgerhq/source": "./src/index.ts",
+      "require": "./lib/index.js",
+      "default": "./lib-es/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "license": "Apache-2.0",
+  "files": [
+    "lib",
+    "lib-es",
+    "src",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "clean": "rimraf lib lib-es",
+    "build": "tsc --project tsconfig.build.json && tsc --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "coverage": "jest --coverage --passWithNoTests",
+    "prewatch": "pnpm build",
+    "watch": "tsc --watch --project tsconfig.build.json",
+    "watch:es": "tsc --watch --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "lint": "oxlint src",
+    "lint:fix": "oxfmt src && oxlint src --fix --quiet",
+    "test": "jest",
+    "test-integ": "jest --config=jest.integ.config.js",
+    "typecheck": "tsc --noEmit --customConditions node",
+    "format": "oxfmt src",
+    "format:check": "oxfmt src --check",
+    "graphql:codegen": "node scripts/generate-graphql-types.mjs && oxfmt src/network/graphql/graphql-env.d.ts",
+    "graphql:codegen:fetch": "node scripts/generate-graphql-types.mjs --fetch && oxfmt src/network/graphql/graphql-env.d.ts src/network/graphql/introspection.json",
+    "graphql:codegen:check": "node scripts/generate-graphql-types.mjs --check"
+  },
+  "dependencies": {
+    "@0no-co/graphql.web": "^1.0.11",
+    "@ledgerhq/coin-module-framework": "catalog:",
+    "@ledgerhq/hw-app-sui": "workspace:^",
+    "@ledgerhq/ledger-wallet-framework": "workspace:^",
+    "@ledgerhq/live-network": "catalog:",
+    "@ledgerhq/types-live": "workspace:^",
+    "@mysten/ledger-signer": "0.2.12",
+    "@mysten/sui": "2.23.1",
+    "@protobuf-ts/grpcweb-transport": "2.11.1",
+    "axios": "catalog:",
+    "bignumber.js": "^9.1.2",
+    "gql.tada": "^1.11.6",
+    "rxjs": "catalog:"
+  },
+  "devDependencies": {
+    "@gql.tada/internal": "1.3.0",
+    "@ledgerhq/devices": "catalog:",
+    "@ledgerhq/disable-network-setup": "workspace:^",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@ledgerhq/wallet-framework-test-setup": "workspace:^",
+    "@support/jest": "workspace:*",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "graphql": "16.14.2",
+    "jest": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "rimraf": "catalog:"
+  }
+}

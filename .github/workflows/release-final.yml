@@ -1,0 +1,238 @@
+name: "[Release] - Publish Release - Manual"
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        description: "the ref (branch) to release from"
+        required: false
+        default: main
+      caller:
+        type: string
+        description: "the workflow that called this one"
+        required: true
+    secrets:
+      GH_BOT_APP_ID:
+        required: true
+      GH_BOT_PRIVATE_KEY:
+        required: true
+      # Unused: kept until callers on release, hotfix and main stop passing it.
+      NPMJS_TOKEN:
+        required: false
+      SLACK_BOT_USER_OAUTH_ACCESS_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "which app to release (libraries are always published, chose NONE to release libs only)"
+        required: true
+        type: choice
+        default: NONE
+        options:
+          - NONE
+          - LLD
+          - LLM
+          - ALL
+      ref:
+        description: "the ref (branch) to release from"
+        required: false
+        default: main
+      trigger-build:
+        description: "trigger the release builds (set to no to only tag and create the GitHub release)"
+        required: false
+        type: choice
+        default: "yes"
+        options:
+          - "yes"
+          - "no"
+
+jobs:
+  release:
+    name: Release
+    runs-on: ledger-live-linux-8CPU-32RAM
+    outputs:
+      state: ${{ steps.summary.outputs.state }}
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+      id-token: write
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          repositories: |
+            ledger-live
+            ledger-live-build
+          permission-contents: write
+          permission-actions: write
+          permission-workflows: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 2
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Setup git user
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-git-user@develop
+
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          skip-nx-cache: "true"
+
+      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
+        with:
+          ruby-version: 3.3.0
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: install dependencies
+        run: pnpm i --frozen-lockfile -F "ledger-live" -F "{libs/**}..." -F "@ledgerhq/live-cli..." -F "@ledgerhq/wallet-cli..." -F "@ledgerhq/wallet-cli-*"
+
+      - name: build libs
+        run: pnpm exec nx run-many -t build --projects=tag:scope:libs,@ledgerhq/live-e2e-shared
+
+      # Called @develop with an older ref checked out: skip until the script reaches main and hotfix.
+      - name: check packed packages
+        if: hashFiles('tools/scripts/check-packed-packages.mjs') != ''
+        run: node tools/scripts/check-packed-packages.mjs
+
+      - name: JFrog npm auth (publish registry)
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_PUBLISH_URL }}
+
+      - name: publish release (JFrog)
+        id: publish
+        run: npm_config_registry="https://${{ vars.ARTIFACTORY_PUBLISH_URL }}/" pnpm_config_registry="https://${{ vars.ARTIFACTORY_PUBLISH_URL }}/" pnpm changeset publish
+
+      - name: select apps to release
+        id: apps
+        env:
+          CALLER: ${{ inputs.caller }}
+          APP: ${{ inputs.app }}
+        run: |
+          desktop=false
+          mobile=false
+          version_changed() { git diff HEAD HEAD~1 "$1" | grep -q '"version": "'; }
+          if [ "$CALLER" = "release-prepare" ] || [ "$CALLER" = "release-prepare-hotfix" ]; then
+            version_changed ./apps/ledger-live-desktop/package.json && desktop=true
+            version_changed ./apps/ledger-live-mobile/package.json && mobile=true
+          elif [ -z "$CALLER" ]; then
+            case "$APP" in
+              LLD) desktop=true ;;
+              LLM) mobile=true ;;
+              ALL) desktop=true; mobile=true ;;
+            esac
+          fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
+
+      - uses: LedgerHQ/ledger-live/tools/actions/get-package-infos@develop
+        id: desktop-version
+        with:
+          path: ${{ github.workspace }}/apps/ledger-live-desktop
+
+      - uses: LedgerHQ/ledger-live/tools/actions/get-package-infos@develop
+        id: mobile-version
+        with:
+          path: ${{ github.workspace }}/apps/ledger-live-mobile
+
+      - name: push packages tags
+        id: push
+        env:
+          TARGET_REF: ${{ inputs.ref }}
+        run: |
+          git push origin "$TARGET_REF" --tags
+
+      - name: release desktop
+        id: desktop
+        if: ${{ steps.apps.outputs.desktop == 'true' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/release-app@develop
+        with:
+          tag-name: "@ledgerhq/live-desktop@${{ steps.desktop-version.outputs.version }}"
+          package-path: ${{ github.workspace }}/apps/ledger-live-desktop/package.json
+          changelog-path: ${{ github.workspace }}/apps/ledger-live-desktop/CHANGELOG.md
+          notes-name: desktop-changelog
+          build-workflow: release-desktop.yml
+          build-ref-input: branch
+          ref: ${{ inputs.ref }}
+          release-token: ${{ secrets.GITHUB_TOKEN }}
+          build-token: ${{ steps.generate-token.outputs.token }}
+          trigger-build: ${{ inputs.trigger-build == 'no' && 'false' || 'true' }}
+
+      - name: release mobile
+        id: mobile
+        if: ${{ steps.apps.outputs.mobile == 'true' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/release-app@develop
+        with:
+          tag-name: "live-mobile@${{ steps.mobile-version.outputs.version }}"
+          package-path: ${{ github.workspace }}/apps/ledger-live-mobile/package.json
+          changelog-path: ${{ github.workspace }}/apps/ledger-live-mobile/CHANGELOG.md
+          notes-name: mobile-changelog
+          build-workflow: release-mobile.yml
+          build-ref-input: ref
+          ref: ${{ inputs.ref }}
+          release-token: ${{ secrets.GITHUB_TOKEN }}
+          build-token: ${{ steps.generate-token.outputs.token }}
+          trigger-build: ${{ inputs.trigger-build == 'no' && 'false' || 'true' }}
+
+      - name: summarize release state
+        id: summary
+        if: ${{ always() }}
+        env:
+          PUBLISH: ${{ steps.publish.outcome }}
+          PUSH: ${{ steps.push.outcome }}
+          DESKTOP: ${{ steps.desktop.outcome }}
+          MOBILE: ${{ steps.mobile.outcome }}
+        run: |
+          mark() { case "$1" in success) echo "✅" ;; failure | cancelled) echo "❌" ;; *) echo "⏭️" ;; esac; }
+          state="npm publish $(mark "$PUBLISH") · tags push $(mark "$PUSH") · desktop $(mark "$DESKTOP") · mobile $(mark "$MOBILE")"
+          echo "$state" >> "$GITHUB_STEP_SUMMARY"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+  release-fail:
+    name: Release Final > Failure Reporting
+    needs: release
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: post to a Slack channel
+        id: slack
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          token: ${{ secrets.SLACK_BOT_USER_OAUTH_ACCESS_TOKEN }}
+          method: chat.postMessage
+          payload: |
+            channel: "C08JQKWS9KK"
+            text: "[Alert] Release failed"
+            blocks: 
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "*Release (final) failed*"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "${{ needs.release.outputs.state }}"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "<${{ github.server_url }}/${{ github.repository }}/blob/develop/docs/contributing/release-recovery.md|Recovery runbook>"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Workflow run>"

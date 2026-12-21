@@ -1,0 +1,493 @@
+name: "[Desktop] - E2E & Mock Tests - Called"
+
+on:
+  workflow_call:
+    secrets:
+      ALLURE_LEDGER_LIVE_PASSWORD:
+        required: true
+      AWS_ACCOUNT_ID_PROD:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_BRANCH:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_DEVELOP:
+        required: true
+      AWS_CACHE_REGION:
+        required: true
+      AWS_CACHE_ROLE_NAME:
+        required: true
+      GH_BOT_CLIENT_ID:
+        required: true
+      GH_BOT_PRIVATE_KEY:
+        required: true
+      MITMPROXY_LOGS_KEY:
+        required: true
+      NX_KEY:
+        required: true
+      FLAKE_API_KEY_CI:
+        required: false
+      FLAKE_API_HOST:
+        required: false
+      SEED_QAA_B2C:
+        required: true
+      SLACK_LIVE_CI_BOT_TOKEN:
+        required: true
+      SPECULINHO_URL:
+        description: Base URL for the Speculinho operator. When set, the smoke tests run against remote Speculos instead of local Docker.
+        required: false
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: |
+          If you run this manually, and want to run on a PR, the correct ref should be refs/pull/{PR_NUMBER}/merge to
+          have the "normal" scenario involving checking out a merge commit between your branch and the base branch.
+          If you want to run only on a branch or specific commit, you can use either the sha or the branch name instead (prefer the first verion for PRs).
+        type: string
+        required: false
+      login:
+        description: The GitHub username that triggered the workflow
+        type: string
+        required: false
+      base_ref:
+        description: The base branch to merge the head into when checking out the code
+        type: string
+        required: false
+      prNumber:
+        description: PR number
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  SMOKE_SPECULOS_IMAGE_TAG: ghcr.io/ledgerhq/speculos:v0.27.1
+  SMOKE_SPECULOS_FIRMWARE_VERSION: 1.7.0
+
+jobs:
+  speculos-e2e-tests-linux:
+    name: "UI e2e smoke tests NanoSP"
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      allure_url: ${{ steps.publish-allure.outputs.report-url }}
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+      INSTRUMENT_BUILD: true
+      FORCE_COLOR: 3
+      CI_OS: "ubuntu-latest"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      SPECULOS_DEVICE: nanoSP
+      REMOTE_SPECULOS: ${{ secrets.SPECULINHO_URL != '' && 'true' || 'false' }}
+      cache-bucket: ll-nx-cache
+      USERDATA_CACHE_ENABLED: "true"
+      E2E_GENERATED_USERDATA_DIR: ${{ format('{0}/e2e/userdata/generated', github.workspace) }}
+    runs-on: ledger-wallet-4cpu-aws-public-docker-cached
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Setup caches
+        id: caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/setup-e2e-test-desktop@develop
+        id: setup-test-desktop
+        with:
+          build_type: testing
+      - name: Setup Speculos image and Coin Apps
+        if: ${{ env.REMOTE_SPECULOS != 'true' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-speculos_image@develop
+        with:
+          coinapps_path: coin-apps
+          speculos_tag: ${{ env.SMOKE_SPECULOS_IMAGE_TAG }}
+          bot_id: ${{ secrets.GH_BOT_CLIENT_ID }}
+          bot_key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+      - name: Set test environment variables
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-e2e-env@develop
+        with:
+          enable_broadcast: false
+          build_type: testing
+      - name: Prepare smoke test filter
+        id: test-filter
+        run: echo "filter=@smoke" >> $GITHUB_OUTPUT
+        shell: bash
+      - name: Compute userdata cache key date
+        if: ${{ env.USERDATA_CACHE_ENABLED == 'true' }}
+        id: userdata-meta
+        shell: bash
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore pre-generated E2E userdata (app.json) from S3 cache
+        if: ${{ env.USERDATA_CACHE_ENABLED == 'true' }}
+        continue-on-error: true
+        uses: tespkg/actions-cache/restore@570a8ae32f67c95bcaca3f8cc88702cd318291e9 # v1.10.0
+        with:
+          path: e2e/userdata/generated
+          key: develop/e2e-userdata-${{ steps.userdata-meta.outputs.date }}
+          # Also matches the legacy per-app keys (e2e-userdata-desktop-/-mobile-) until they expire.
+          restore-keys: |
+            develop/e2e-userdata-
+          accessKey: ${{ env.AWS_ACCESS_KEY_ID }}
+          secretKey: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          sessionToken: ${{ env.AWS_SESSION_TOKEN }}
+          bucket: ${{ env.cache-bucket }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+          use-fallback: false
+      - name: UI e2e smoke tests
+        uses: LedgerHQ/ledger-live/tools/actions/composites/run-e2e-playwright-tests@develop
+        with:
+          speculos_device: nanoSP
+          test_filter: ${{ steps.test-filter.outputs.filter }}
+          invert_filter: false
+          shard_index: 1
+          shard_total: 1
+          workers: 4
+        env:
+          SEED: ${{ secrets.SEED_QAA_B2C }}
+          SWAP_API_BASE: ${{ env.SWAP_API_BASE }}
+          SPECULOS_IMAGE_TAG: ${{ env.REMOTE_SPECULOS != 'true' && env.SMOKE_SPECULOS_IMAGE_TAG || 'ghcr.io/ledgerhq/speculos:latest' }}
+          SPECULOS_FIRMWARE_VERSION: ${{ env.SMOKE_SPECULOS_FIRMWARE_VERSION }}
+          SPECULINHO_URL: ${{ secrets.SPECULINHO_URL }}
+      - name: Upload Allure Results
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allure-results-speculos-smoke
+          path: "e2e/desktop/allure-results"
+      - name: Publish Allure report
+        id: publish-allure
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: LedgerHQ/ledger-live/tools/actions/composites/upload-allure-report@develop
+        with:
+          login: ${{ vars.ALLURE_USERNAME }}
+          password: ${{ secrets.ALLURE_LEDGER_LIVE_PASSWORD }}
+          platform: linux-speculos
+          path: "e2e/desktop/allure-results"
+          report_path_suffix: PR-checks
+
+  e2e-tests-linux:
+    name: "Ubuntu Mock"
+    permissions:
+      id-token: write
+      contents: read
+    timeout-minutes: 20
+    outputs:
+      status: ${{ steps.tests.outcome }}
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+      INSTRUMENT_BUILD: true
+      FORCE_COLOR: 3
+      CI_OS: "ubuntu-22.04"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      LC_ALL: en_US.UTF-8
+      # DEBUG: "pw:browser*"
+      # DEBUG_LOGS: 1
+    runs-on: [ledger-wallet-16cpu-aws-public-cached]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Setup caches
+        id: caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/setup-test-desktop@develop
+        id: setup-test-desktop
+        with:
+          skip_ruby: true
+          install_playwright: true
+
+      - name: Start mitmproxy
+        continue-on-error: true
+        run: |
+          mise run mitmproxy:decrypt \
+            --encrypt-key="${{ secrets.MITMPROXY_LOGS_KEY }}" \
+            --file="apps/ledger-live-desktop/tests/mocks/firebase_feature_flags.tar.gz.enc" \
+            --output-dir="apps/ledger-live-desktop/tests/mocks/local"
+          mise run mitmproxy:start --mock-responses-file="apps/ledger-live-desktop/tests/mocks/local/firebase_feature_flags.json"
+
+      - name: Run playwright tests [Linux => xvfb-run]
+        id: tests
+        env:
+          FLAKE_API_KEY: ${{ secrets.FLAKE_API_KEY_CI }}
+          FLAKE_API_HOST: ${{ secrets.FLAKE_API_HOST }}
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" -- pnpm desktop test:playwright --workers=12
+
+      - name: Stop mitmproxy
+        id: stop-mitmproxy
+        continue-on-error: true
+        if: ${{ !cancelled() }}
+        run: |
+          mise run mitmproxy:stop --encrypt-key="${{ secrets.MITMPROXY_LOGS_KEY }}"
+          rm -f "apps/ledger-live-desktop/tests/mocks/local/firebase_feature_flags.json"
+
+      - name: Upload mitmproxy logs
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.stop-mitmproxy.outputs.mitmproxy_logs_archive != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mitmproxy-logs
+          path: ${{ steps.stop-mitmproxy.outputs.mitmproxy_logs_archive }}
+          retention-days: 1
+
+      - name: upload diffs to s3
+        if: ${{ !cancelled() }}
+        uses: LedgerHQ/ledger-live/tools/actions/upload-images@develop
+        id: s3
+        with:
+          path: apps/ledger-live-desktop/tests/artifacts/test-results
+          workspace: ${{ github.workspace }}
+          os: linux
+          group-name: ${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_number }}
+
+      - name: upload ci suggested screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: images-linux.json
+      - name: Upload playwright test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          if-no-files-found: ignore
+          name: playwright-results-linux
+          path: |
+            apps/ledger-live-desktop/tests/artifacts/test-results
+            apps/ledger-live-desktop/tests/artifacts/html-report
+            apps/ledger-live-desktop/tests/artifacts/coverage
+            apps/ledger-live-desktop/tests/artifacts/videos
+            apps/ledger-live-desktop/tests/artifacts/logs
+            apps/ledger-live-desktop/tests/artifacts/*.log
+
+  report:
+    name: "Desktop E2E & Mock > Report"
+    needs: [e2e-tests-linux, speculos-e2e-tests-linux]
+    runs-on: ubuntu-22.04
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: download images artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: images
+
+      - name: parse images
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require("fs");
+            const files = ["images-linux"];
+            let result = {};
+            for (const file of files) {
+              try {
+                const raw = JSON.parse(fs.readFileSync("${{github.workspace}}/" + file + ".json"));
+                const key = file.replace("images-", "").replace("-latest", "").trim()
+                result[key] = raw;
+              } catch (err) {
+                console.log(err);
+              }
+            }
+            fs.writeFileSync("./images.json", JSON.stringify(result, null, 2));
+
+      - name: prepare comment with screenshots
+        id: comment
+        uses: LedgerHQ/ledger-live/tools/actions/prepare-comment-screenshots@develop
+        with:
+          images: images.json
+          no-actor: true
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        name: prepare status
+        id: status
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_AUTHOR: ${{ github.event.head_commit.author.username || '' }}
+          COMMENT_BODY: ${{ steps.comment.outputs.body }}
+        with:
+          script: |
+            const fs = require("fs");
+            const path = require("path");
+
+            const refName = process.env.REF_NAME;
+            const commitAuthor = process.env.COMMIT_AUTHOR;
+            const commentBody = process.env.COMMENT_BODY;
+
+            const { owner, repo } = context.repo;
+
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              owner,
+              repo,
+              run_id: Number(process.env.GITHUB_RUN_ID),
+              attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
+            });
+
+            const keys = {
+              linux: {
+                symbol: "🐧",
+                name: "Linux",
+                jobUrl: jobs.find(job => job.name == `Ubuntu Mock`)?.html_url
+              },
+              speculos: {
+                symbol: "🍪",
+                name: "Speculos NanoSP",
+                jobUrl: jobs.find(job => job.name == `UI e2e smoke tests NanoSP`)?.html_url
+              },
+            };
+
+            const speculosAllureUrl = "${{ needs.speculos-e2e-tests-linux.outputs.allure_url }}";
+
+            const report = {
+              linux: {
+                pass: ${{ needs.e2e-tests-linux.outputs.status == 'success' }},
+                status: "${{ needs.e2e-tests-linux.outputs.status }}",
+              },
+              speculos: {
+                pass: ${{ needs.speculos-e2e-tests-linux.result == 'success' }},
+                status: "${{ needs.speculos-e2e-tests-linux.result }}",
+              },
+            };
+
+            let summary = `### Screenshot Tests (Playwright)
+            `
+
+            summary += `|`
+
+            const reportKeys = Object.keys(report);
+            const playwrightSuccess = Object.entries(report).every(([os, values]) => !!values.pass);
+
+            reportKeys.forEach((k) => {
+              summary += ` [${keys[k].symbol} ${keys[k].name}](${keys[k].jobUrl}) |`;
+            });
+
+            summary += `
+            |`;
+
+            for (let i = 0; i < reportKeys.length; i++) {
+              summary += ` :--: |`;
+            }
+
+            summary += `
+            |`;
+
+            Object.entries(report).forEach(([os, values]) => {
+              summary += ` ${values.pass ? "✅" : "❌"} (${values.status}) |`;
+            });
+
+            summary += `
+
+            Speculos Allure report: ${speculosAllureUrl || "N/A"}
+            ${commentBody}
+            `
+
+            const output = {
+              summary,
+              annotations: [],
+              actions: [{
+                // 20 chars max
+                label: "Regen. Screenshots",
+                // 20 chars max
+                identifier: "regen_screenshots",
+                // 40 chars max
+                description: "Will regenerate playwright screenshots",
+              }, {
+                // 20 chars max
+                label: "Run full LLD suite",
+                // 20 chars max
+                identifier: "lld_full_suite",
+                // 40 chars max
+                description: "Run the full e2e test suite for LLD",
+              }],
+            };
+
+            fs.writeFileSync("summary-test-desktop.json", JSON.stringify(output), "utf-8");
+
+            if (context.eventName !== 'push') return;
+
+            const slackPayload = {
+              "channel": "C05FKJ7DFAP",
+              "text": "[Alert] Ledger Live Desktop tests failed on ${refName}",
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": {
+                    "type": "plain_text",
+                    "text": `:warning: [Alert] Ledger Live Desktop tests failed on ${refName}`,
+                    "emoji": true
+                  }
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": `🐧 linux Mock: ${report.linux.pass ? "✅" : "❌"}\n`
+                  }
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": `🍪 Speculos NanoSP ${process.env.SMOKE_SPECULOS_FIRMWARE_VERSION}: ${report.speculos.pass ? "✅" : "❌"}\nAllure: ${speculosAllureUrl || "N/A"}\n`
+                  }
+                },
+                {
+                  "type": "divider"
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": `Commit by ${commitAuthor}\nhttps://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+                  }
+                }
+              ]
+            };
+
+            fs.writeFileSync("payload-slack-content.json", JSON.stringify(slackPayload), "utf-8");
+
+      - name: post to a Slack channel
+        id: slack
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        if: ${{ !cancelled() && github.event_name == 'push' && contains(join(needs.*.result, ','), 'failure') }}
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_LIVE_CI_BOT_TOKEN }}
+          payload-file-path: ${{ github.workspace }}/payload-slack-content.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        name: upload summary
+        with:
+          name: summary-test-desktop.json
+          path: ${{ github.workspace }}/summary-test-desktop.json

@@ -1,0 +1,61 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useDispatch, useSelector } from "LLD/hooks/redux";
+import { useLocation } from "react-router";
+import { DeviceModelId } from "@ledgerhq/types-devices";
+import {
+  saveSettings,
+  setHasBeenUpsoldRecover,
+  setHasRedirectedToPostOnboarding,
+  setLastOnboardedDevice,
+} from "~/renderer/actions/settings";
+import { lastSeenDeviceSelector } from "~/renderer/reducers/settings";
+import { getCurrentDevice } from "~/renderer/reducers/devices";
+import { useRedirectToPostOnboardingCallback } from "~/renderer/hooks/useAutoRedirectToPostOnboarding";
+
+const COMPLETION_SCREEN_TIMEOUT = 6000;
+
+export interface ViewProps {
+  seedConfiguration?: string;
+  deviceModelId: DeviceModelId;
+}
+
+export function useCompletionScreenViewModel(): ViewProps {
+  const dispatch = useDispatch();
+  const location = useLocation();
+  const state = location.state as { seedConfiguration?: string } | null;
+  const currentDevice = useSelector(getCurrentDevice);
+  const lastSeenDevice = useSelector(lastSeenDeviceSelector);
+
+  const deviceModelId = useMemo(() => {
+    const device = currentDevice || lastSeenDevice;
+    return device?.modelId || DeviceModelId.stax;
+  }, [currentDevice, lastSeenDevice]);
+
+  const redirectToPostOnboarding = useRedirectToPostOnboardingCallback();
+  const hasPreparedPostOnboardingRedirect = useRef(false);
+
+  useEffect(() => {
+    dispatch(saveSettings({ hasCompletedOnboarding: true }));
+    if (!hasPreparedPostOnboardingRedirect.current) {
+      hasPreparedPostOnboardingRedirect.current = true;
+      dispatch(setHasRedirectedToPostOnboarding(false));
+      dispatch(setHasBeenUpsoldRecover(false));
+    }
+    // Fall back to lastSeenDevice when disconnected, so post-onboarding redirect still fires.
+    const onboardedDevice: Device | null =
+      currentDevice ??
+      (lastSeenDevice ? { deviceId: "", modelId: lastSeenDevice.modelId, wired: false } : null);
+    dispatch(setLastOnboardedDevice(onboardedDevice));
+    const timeout = setTimeout(() => {
+      redirectToPostOnboarding();
+    }, COMPLETION_SCREEN_TIMEOUT);
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [currentDevice, lastSeenDevice, dispatch, redirectToPostOnboarding]);
+
+  return {
+    seedConfiguration: state?.seedConfiguration,
+    deviceModelId,
+  };
+}

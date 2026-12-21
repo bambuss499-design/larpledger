@@ -1,0 +1,112 @@
+import React, { useCallback, useState } from "react";
+import { ProcessorResult } from "~/renderer/components/CustomImage/dithering/types";
+import { Step, StepProps } from "./types";
+import { useTranslation } from "react-i18next";
+import { Flex } from "@ledgerhq/react-ui";
+import { CLSSupportedDeviceModelId } from "@ledgerhq/live-common/device/use-cases/isCustomLockScreenSupported";
+import StepFooter from "./StepFooter";
+import StepContainer from "./StepContainer";
+import TestImage from "~/renderer/components/CustomImage/TestImage";
+import { useSelector } from "LLD/hooks/redux";
+import CustomLockScreenDeviceAction from "~/renderer/components/CustomImage/CustomLockScreenDeviceAction";
+import { getCurrentDevice } from "~/renderer/reducers/devices";
+import { analyticsDrawerName, analyticsFlowName, analyticsPageNames } from "./shared";
+import { TrackScreen } from "@shared/analytics-react";
+
+type Props = StepProps & {
+  result?: ProcessorResult;
+  deviceModelId: CLSSupportedDeviceModelId;
+  onResult: () => void;
+  onExit: () => void;
+};
+
+const DEBUG = false;
+const StepTransfer: React.FC<Props> = props => {
+  const { result, setStep, onError, onResult, onExit, deviceModelId } = props;
+  const [navigationBlocked, setNavigationBlocked] = useState(false);
+  const [error, setError] = useState<Error | null | undefined>(null);
+  const [nonce, setNonce] = useState(0);
+  const { t } = useTranslation();
+
+  const device = useSelector(getCurrentDevice);
+
+  const handleExit = useCallback(() => {
+    onExit();
+  }, [onExit]);
+
+  const handleResult = useCallback(() => {
+    onResult();
+  }, [onResult]);
+
+  const handleTryAnotherImage = useCallback(() => {
+    setStep(Step.chooseImage);
+  }, [setStep]);
+
+  const onRetry = useCallback(() => {
+    setError(null);
+    setNonce(nonce => nonce + 1);
+  }, []);
+
+  // User refused loading the image OR committing the image
+  const userRefusedOnDevice =
+    error?.name === "ImageLoadRefusedOnDevice" ||
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    error?.name === "ImageCommitRefusedOnDevice";
+
+  return (
+    <StepContainer
+      key={`${nonce}_customImage`}
+      footer={
+        error && (
+          <StepFooter
+            previousStep={Step.chooseContrast}
+            previousLabel={t("common.back")}
+            previousDisabled={navigationBlocked}
+            setStep={setStep}
+            nextLabel={
+              userRefusedOnDevice
+                ? t("customImage.steps.transfer.useAnotherPicture")
+                : t("common.retry")
+            }
+            onClickNext={userRefusedOnDevice ? handleTryAnotherImage : onRetry}
+            previousEventProperties={{
+              button: "Previous",
+            }}
+            nextEventProperties={{
+              button: userRefusedOnDevice ? "Upload another image" : "Retry",
+              drawer: analyticsDrawerName,
+            }}
+          />
+        )
+      }
+    >
+      {result ? (
+        <Flex flex={1} px={12}>
+          {error ? (
+            <TrackScreen
+              category={analyticsPageNames.error + error.name}
+              type="drawer"
+              flow={analyticsFlowName}
+              refreshSource={false}
+            />
+          ) : null}
+          <CustomLockScreenDeviceAction
+            device={device}
+            deviceModelId={deviceModelId}
+            hexImage={result?.rawResult.hexData}
+            source={result?.previewResult.imageBase64DataUri}
+            inlineRetry={false}
+            onResult={handleResult}
+            onError={setError}
+            onSkip={handleExit}
+            onTryAnotherImage={handleTryAnotherImage}
+            blockNavigation={setNavigationBlocked}
+          />
+        </Flex>
+      ) : null}
+      {DEBUG ? <TestImage deviceModelId={deviceModelId} result={result} onError={onError} /> : null}
+    </StepContainer>
+  );
+};
+
+export default StepTransfer;

@@ -1,0 +1,14 @@
+{
+  "evm": true,
+  "hypercore": true,
+  "xrp": true,
+  "stellar": true,
+  "tezos": true,
+  "tron": true,
+  "casper": true,
+  "solana": true,
+  "hedera": true,
+  "near": true,
+  "stacks": true,
+  "cosmos": true
+}

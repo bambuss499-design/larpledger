@@ -1,0 +1,60 @@
+import { FC, useEffect } from "react";
+import { useDispatch, useSelector } from "LLD/hooks/redux";
+
+import { closeModal } from "~/renderer/actions/modals";
+import { Account, AccountLike } from "@ledgerhq/types-live";
+import { useLLDCoinFamily } from "~/renderer/families";
+import { getMainAccount } from "@ledgerhq/live-common/account/index";
+import { useStake } from "LLD/hooks/useStake";
+import { walletSelector } from "~/renderer/reducers/wallet";
+import { useNavigate } from "react-router";
+
+type Action = {
+  key: string;
+  onClick?: () => void;
+};
+
+export interface ModalStartStakeProps {
+  account: AccountLike;
+  parentAccount?: Account | undefined | null;
+  alwaysShowNoFunds?: boolean;
+  source?: string;
+}
+
+const ModalStartStake: FC<ModalStartStakeProps> = ({ account, parentAccount, source }) => {
+  const { getRouteToPlatformApp } = useStake();
+  const navigate = useNavigate();
+  const walletState = useSelector(walletSelector);
+
+  const currencyFamily = getMainAccount(account, parentAccount).currency.family;
+  const manage = useLLDCoinFamily(currencyFamily).accountHeaderManageActions;
+  const dispatch = useDispatch();
+  let manageList: Action[] = [];
+  if (manage) {
+    const familyManageActions = manage({ account, parentAccount, source });
+    manageList = familyManageActions && familyManageActions.length > 0 ? familyManageActions : [];
+  }
+
+  useEffect(() => {
+    const platformAppRoute = getRouteToPlatformApp(account, walletState, parentAccount);
+
+    if (platformAppRoute) {
+      dispatch(closeModal("MODAL_START_STAKE"));
+      navigate(platformAppRoute.pathname, { state: platformAppRoute.state });
+      return;
+    }
+
+    const stakeAction = manageList.find(item => item.key === "Stake");
+    dispatch(closeModal("MODAL_START_STAKE"));
+
+    if (stakeAction) {
+      stakeAction.onClick?.();
+    }
+    // ignoring manageList from dependency array
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [account]);
+
+  return null;
+};
+
+export default ModalStartStake;

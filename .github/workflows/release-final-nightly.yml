@@ -1,0 +1,177 @@
+name: "[Nightly] - Build & Publish - Scheduled"
+
+on:
+  schedule:
+    - cron: "0 2 * * TUE-SAT" # At 02:00 on Tuesday, Wednesday, Thursday, Friday and Saturday (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-release:
+    name: Nightly Release
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ledger-wallet-8cpu-aws-public
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          repositories: |
+            ledger-live
+            ledger-live-build
+          permission-contents: write
+          permission-actions: write
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          fetch-depth: 1
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Get checked out commit SHA
+        id: get-sha
+        run: echo "sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
+        shell: bash
+
+      - name: Setup git user
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-git-user@develop
+
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          skip-nx-cache: "true"
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: install dependencies
+        run: pnpm i --frozen-lockfile -F "ledger-live" -F "{libs/**}..." -F "@ledgerhq/live-cli"
+
+      - name: build libs
+        run: pnpm exec nx run-many -t build --projects=tag:scope:libs
+
+      - name: check packed packages
+        run: node tools/scripts/check-packed-packages.mjs
+
+      - name: snapshot versioning
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm changeset version --snapshot nightly
+
+      - uses: LedgerHQ/ledger-live/tools/actions/get-package-infos@develop
+        id: post-wallet-cli-version
+        with:
+          path: ${{ github.workspace }}/apps/wallet-cli
+
+      - name: JFrog npm auth (publish registry)
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_PUBLISH_URL }}
+
+      - name: publish nightly (JFrog)
+        run: npm_config_registry="https://${{ vars.ARTIFACTORY_PUBLISH_URL }}/" pnpm_config_registry="https://${{ vars.ARTIFACTORY_PUBLISH_URL }}/" pnpm changeset publish --tag nightly --no-git-tag
+
+      - uses: LedgerHQ/ledger-live/tools/actions/get-package-infos@develop
+        id: post-desktop-version
+        with:
+          path: ${{ github.workspace }}/apps/ledger-live-desktop
+
+      - uses: LedgerHQ/ledger-live/tools/actions/get-package-infos@develop
+        id: post-mobile-version
+        with:
+          path: ${{ github.workspace }}/apps/ledger-live-mobile
+
+      - name: tag nightly ref
+        uses: LedgerHQ/ledger-live/tools/actions/composites/create-or-update-tag@develop
+        with:
+          ref: ${{ steps.get-sha.outputs.sha }}
+          tagName: nightly
+          token: ${{ steps.generate-token.outputs.token }}
+          overwrite: true
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        name: trigger nightly build of desktop
+        with:
+          github-token: ${{ steps.generate-token.outputs.token }}
+          script: |
+            github.rest.actions.createWorkflowDispatch({
+              owner: "ledgerhq",
+              repo: "ledger-live-build",
+              ref: "main",
+              workflow_id: "nightly-desktop.yml",
+              inputs: {
+                  version_override: "${{ steps.post-desktop-version.outputs.version }}"
+              }
+            });
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        name: trigger nightly build of mobile
+        with:
+          github-token: ${{ steps.generate-token.outputs.token }}
+          script: |
+            github.rest.actions.createWorkflowDispatch({
+              owner: "ledgerhq",
+              repo: "ledger-live-build",
+              ref: "main",
+              workflow_id: "nightly-mobile.yml",
+              inputs: {
+                  version_override: "${{ steps.post-mobile-version.outputs.version }}"
+              }
+            });
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        name: trigger nightly wallet-cli sign and JFrog publish
+        with:
+          github-token: ${{ steps.generate-token.outputs.token }}
+          script: |
+            github.rest.actions.createWorkflowDispatch({
+              owner: "ledgerhq",
+              repo: "ledger-live-build",
+              ref: "main",
+              workflow_id: "nightly-wallet-cli.yml",
+              inputs: {
+                ref: "${{ steps.get-sha.outputs.sha }}",
+                version_override: "${{ steps.post-wallet-cli-version.outputs.version }}",
+                publish_to_jfrog: "true",
+                jfrog_registry: "jfrog.ledgerlabs.net/artifactory/api/npm/ledgerlive-npm-prod-public"
+              }
+            });
+
+  nightly-fail:
+    name: Nightly Release > Failure Reporting
+    needs: nightly-release
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: post to a Slack channel
+        id: slack
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          token: ${{ secrets.SLACK_BOT_USER_OAUTH_ACCESS_TOKEN }}
+          method: chat.postMessage
+          payload: |
+            channel: "C08JQKWS9KK"
+            text: "[Alert] Nightly Release failed"
+            blocks: 
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "*Nightly Release failed*"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Workflow run>"

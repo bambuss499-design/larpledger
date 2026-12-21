@@ -1,0 +1,27 @@
+import type { AnalyticsFeatureFlagMethod, Platform } from "../types";
+
+const FEATURE_FLAG_KEYS = {
+  lwm: "lwmWallet40",
+  lwd: "lwdWallet40",
+} as const;
+
+export const getWallet40Attributes = (
+  analyticsFeatureFlagMethod: AnalyticsFeatureFlagMethod | null,
+  platform: Platform,
+) => {
+  if (!analyticsFeatureFlagMethod) return false;
+
+  const featureFlagKey = FEATURE_FLAG_KEYS[platform];
+  const wallet40FeatureFlag = analyticsFeatureFlagMethod(featureFlagKey);
+  const isEnabled = wallet40FeatureFlag?.enabled ?? false;
+  const params = wallet40FeatureFlag?.params;
+
+  return {
+    isEnabled,
+    lazyOnboarding: params?.lazyOnboarding ?? false,
+    brazePlacement: params?.brazePlacement ?? false,
+    assetDiscoverability: true,
+    earnUpselling: params?.earnUpselling ?? false,
+    earnSimulator: params?.earnSimulator ?? false,
+  };
+};

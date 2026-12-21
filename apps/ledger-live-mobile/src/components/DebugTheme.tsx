@@ -1,0 +1,33 @@
+import React, { useCallback } from "react";
+import { useDispatch } from "~/context/hooks";
+import useEnv from "@features/platform-env";
+import { setEnv } from "@shared/env";
+import { IconsLegacy } from "@ledgerhq/native-ui";
+import { setTheme } from "~/actions/settings";
+import FloatingDebugButton from "./FloatingDebugButton";
+import { useSettings } from "~/hooks";
+
+const DebugTheme = () => {
+  const { theme } = useSettings();
+  const isDark = theme === "dark";
+  const render = useEnv("DEBUG_THEME");
+  const dispatch = useDispatch();
+
+  const toggleTheme = useCallback(() => {
+    dispatch(setTheme(isDark ? "light" : "dark"));
+  }, [isDark, dispatch]);
+
+  const toggleDebugThemeVisibility = useCallback(() => {
+    setEnv("DEBUG_THEME", !render);
+  }, [render]);
+
+  return render ? (
+    <FloatingDebugButton
+      onPress={toggleTheme}
+      onLongPress={toggleDebugThemeVisibility}
+      Icon={IconsLegacy.LightbulbMedium}
+    />
+  ) : null;
+};
+
+export default DebugTheme;

@@ -1,0 +1,111 @@
+import { track } from "@shared/analytics";
+import { useCallback, useMemo, useState } from "react";
+import { useDispatch, useSelector } from "~/context/hooks";
+import {
+  selectMarketListSorting,
+  selectMarketListTimeframe,
+  setMarketListSorting,
+  setMarketListTimeframe,
+} from "~/reducers/market";
+import type { MarketListFilterTimeframe, MarketListSorting } from "~/reducers/types";
+import {
+  getSupportedMarketListSorting,
+  getSupportedMarketListTimeframe,
+  isMarketListSortingSupported,
+} from "./marketListFilters";
+import { getMarketSortListTracking } from "./marketTracking";
+
+export type MarketFilterOption<TValue extends string> = {
+  value: TValue;
+  labelKey: string;
+  disabled?: boolean;
+};
+
+export type MarketFilters = {
+  isOpen: boolean;
+  sorting: MarketListSorting;
+  timeframe: MarketListFilterTimeframe;
+  sortingOptions: MarketFilterOption<MarketListSorting>[];
+  timeframeOptions: MarketFilterOption<MarketListFilterTimeframe>[];
+  onOpen: () => void;
+  onClose: () => void;
+  onSelectSorting: (sorting: MarketListSorting) => void;
+  onSelectTimeframe: (timeframe: MarketListFilterTimeframe) => void;
+};
+
+const sortingOptions: MarketFilterOption<MarketListSorting>[] = [
+  { value: "marketCap", labelKey: "market.assets.filters.sortingOptions.marketCap" },
+  { value: "volume", labelKey: "market.assets.filters.sortingOptions.volume" },
+  { value: "gainers", labelKey: "market.assets.filters.sortingOptions.gainers" },
+  { value: "losers", labelKey: "market.assets.filters.sortingOptions.losers" },
+];
+
+const timeframeOptions: MarketFilterOption<MarketListFilterTimeframe>[] = [
+  { value: "1D", labelKey: "market.assets.filters.timeframeOptions.1D" },
+  { value: "7D", labelKey: "market.assets.filters.timeframeOptions.7D" },
+  { value: "30D", labelKey: "market.assets.filters.timeframeOptions.30D" },
+  { value: "1Y", labelKey: "market.assets.filters.timeframeOptions.1Y" },
+];
+
+function trackMarketListSort({
+  sorting,
+  timeframe,
+}: {
+  sorting: MarketListSorting;
+  timeframe: MarketListFilterTimeframe;
+}) {
+  track("sort_market_list", getMarketSortListTracking(sorting, timeframe));
+}
+
+export function useMarketFilters(): MarketFilters {
+  const dispatch = useDispatch();
+  const persistedSorting = useSelector(selectMarketListSorting) ?? "marketCap";
+  const persistedTimeframe = useSelector(selectMarketListTimeframe) ?? "1D";
+  const [isOpen, setIsOpen] = useState(false);
+
+  const sorting = getSupportedMarketListSorting(persistedSorting);
+  const timeframe = getSupportedMarketListTimeframe(persistedTimeframe);
+
+  const onOpen = useCallback(() => {
+    setIsOpen(true);
+  }, []);
+
+  const onClose = useCallback(() => {
+    setIsOpen(false);
+  }, []);
+
+  const onSelectSorting = useCallback(
+    (nextSorting: MarketListSorting) => {
+      if (!isMarketListSortingSupported(nextSorting)) {
+        return;
+      }
+
+      dispatch(setMarketListSorting(nextSorting));
+      trackMarketListSort({ sorting: nextSorting, timeframe });
+    },
+    [dispatch, timeframe],
+  );
+
+  const onSelectTimeframe = useCallback(
+    (nextTimeframe: MarketListFilterTimeframe) => {
+      dispatch(setMarketListTimeframe(nextTimeframe));
+      trackMarketListSort({ sorting, timeframe: nextTimeframe });
+    },
+    [dispatch, sorting],
+  );
+
+  return useMemo(
+    () => ({
+      isOpen,
+      sorting,
+      timeframe,
+      sortingOptions,
+      timeframeOptions,
+      onOpen,
+      onClose,
+      onSelectSorting,
+      onSelectTimeframe,
+    }),
+    [isOpen, onClose, onOpen, onSelectSorting, onSelectTimeframe, sorting, timeframe],
+  );
+}

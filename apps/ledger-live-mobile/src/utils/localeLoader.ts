@@ -1,0 +1,73 @@
+const loadedLanguages = new Set<string>();
+
+/**
+ * Dynamically loads locale data for a specific language
+ * @param language - The language code (e.g., 'en', 'fr', 'es')
+ */
+export const loadLocaleData = (language: string): void => {
+  if (loadedLanguages.has(language)) {
+    return;
+  }
+
+  try {
+    switch (language) {
+      case "en":
+        require("@formatjs/intl-pluralrules/locale-data/en");
+        break;
+      case "fr":
+        require("@formatjs/intl-pluralrules/locale-data/fr");
+        break;
+      case "es":
+        require("@formatjs/intl-pluralrules/locale-data/es");
+        break;
+      case "ru":
+        require("@formatjs/intl-pluralrules/locale-data/ru");
+        break;
+      case "zh":
+        require("@formatjs/intl-pluralrules/locale-data/zh");
+        break;
+      case "de":
+        require("@formatjs/intl-pluralrules/locale-data/de");
+        break;
+      case "tr":
+        require("@formatjs/intl-pluralrules/locale-data/tr");
+        break;
+      case "ja":
+        require("@formatjs/intl-pluralrules/locale-data/ja");
+        break;
+      case "ko":
+        require("@formatjs/intl-pluralrules/locale-data/ko");
+        break;
+      case "pt":
+        require("@formatjs/intl-pluralrules/locale-data/pt");
+        break;
+      case "th":
+        require("@formatjs/intl-pluralrules/locale-data/th");
+        break;
+      default:
+        require("@formatjs/intl-pluralrules/locale-data/en");
+        language = "en";
+        break;
+    }
+
+    loadedLanguages.add(language);
+  } catch {
+    if (language !== "en") {
+      try {
+        require("@formatjs/intl-pluralrules/locale-data/en");
+        loadedLanguages.add("en");
+      } catch (fallbackError) {
+        console.error("Failed to load fallback locale data:", fallbackError);
+      }
+    }
+  }
+};
+
+/**
+ * Checks if locale data for a specific language has been loaded
+ * @param language - The language code to check
+ * @returns true if the language data has been loaded
+ */
+export const isLocaleDataLoaded = (language: string): boolean => {
+  return loadedLanguages.has(language);
+};

@@ -1,0 +1,21 @@
+import { findCryptoCurrencyByKeyword } from "@domain/entity-currency-crypto";
+import { DeeplinkHandler } from "../types";
+
+export const addAccountHandler: DeeplinkHandler<"add-account"> = (
+  route,
+  { openAddAccountFlow, openAssetFlow },
+) => {
+  const { currency } = route;
+
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const foundCurrency = findCryptoCurrencyByKeyword(
+    typeof currency === "string" ? currency?.toUpperCase() : "",
+  );
+
+  if (foundCurrency) {
+    openAddAccountFlow(foundCurrency);
+  } else {
+    // No currency or unknown currency: open Add Account modal so user can select one
+    openAssetFlow();
+  }
+};

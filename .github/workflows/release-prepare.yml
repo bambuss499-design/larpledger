@@ -1,0 +1,149 @@
+name: "[Release] - Prepare & Publish Release - Manual"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: the branch to release from
+        default: release
+        required: true
+
+jobs:
+  prepare-release:
+    name: Prepare Release
+    runs-on: ledger-wallet-4cpu-aws-public-docker
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.generate-token.outputs.token }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup git user
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-git-user@develop
+
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          skip-nx-cache: "true"
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: install dependencies
+        run: pnpm i --frozen-lockfile -F "ledger-live"
+
+      - name: exit prerelease mode (skipped when the release is already prepared)
+        if: hashFiles('.changeset/pre.json') != ''
+        run: pnpm changeset pre exit
+
+      - name: versioning
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm changeset version
+
+      - name: git add
+        run: |
+          git add .
+
+      - name: commit
+        uses: planetscale/ghcommit-action@c6125dee9e9c0daebc4adea9f68ead8293414174 # v0.2.9
+        with:
+          commit_message: "chore(release): :rocket: prepare release [skip ci]"
+          repo: ${{ github.repository }}
+          branch: ${{ inputs.ref }}
+        env:
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
+
+      - name: pull commit
+        env:
+          TARGET_REF: ${{ inputs.ref }}
+        run: |
+          git stash
+          git pull origin -- "$TARGET_REF"
+
+      - name: fetch develop and main
+        run: |
+          git fetch origin develop main
+
+      - name: Merge into main
+        uses: LedgerHQ/ledger-live/tools/actions/composites/merge-branch@develop
+        with:
+          base-branch: "main"
+          head-branch: "${{ inputs.ref }}"
+          commit-message: "Merge ${{ inputs.ref }} into main"
+          github-token: ${{ steps.generate-token.outputs.token }}
+
+      - name: create PR to develop
+        env:
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
+          TARGET_REF: ${{ inputs.ref }}
+        run: |
+          git checkout "$TARGET_REF"
+          git checkout -b support/release-merge-conflicts
+          git push origin support/release-merge-conflicts
+          gh pr create --title ":rotating_light: Release merge conflicts" -F .github/templates/release-conflicts.md --base develop --head support/release-merge-conflicts
+
+  release-final:
+    name: "Prepare Release > Publish packages and apps"
+    needs: prepare-release
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+      id-token: write
+    uses: LedgerHQ/ledger-live/.github/workflows/release-final.yml@develop
+    with:
+      ref: main
+      caller: release-prepare
+    secrets:
+      GH_BOT_APP_ID: ${{ secrets.GH_BOT_APP_ID }}
+      GH_BOT_PRIVATE_KEY: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+      SLACK_BOT_USER_OAUTH_ACCESS_TOKEN: ${{ secrets.SLACK_BOT_USER_OAUTH_ACCESS_TOKEN }}
+
+  release-fail:
+    name: "Prepare Release > Failure Reporting"
+    needs: release-final
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: post to a Slack channel
+        id: slack
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          token: ${{ secrets.SLACK_BOT_USER_OAUTH_ACCESS_TOKEN }}
+          method: chat.postMessage
+          payload: |
+            channel: "C08JQKWS9KK"
+            text: "[Alert] Release Preparation failed"
+            blocks: 
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "*Release Preparation failed*"
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Workflow run>"

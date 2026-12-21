@@ -1,0 +1,43 @@
+import { track, getCurrentTrackingPage } from "@shared/analytics";
+import React, { useRef } from "react";
+import { View } from "react-native";
+
+import { useInViewContext } from "LLM/contexts/InViewContext";
+import useDynamicContent from "~/dynamicContent/useDynamicContent";
+
+const CONTAINER_IMPRESSION_THRESHOLD = 0.8;
+
+type Props = {
+  id: string;
+  children: React.ReactNode;
+  displayedPosition?: number;
+  location?: string;
+};
+
+export default function LogContentCardWrapper({
+  id,
+  children,
+  displayedPosition,
+  location,
+}: Props) {
+  const ref = useRef<View | null>(null);
+  const { logImpressionCard } = useDynamicContent();
+  const isContainerVisibleRef = useRef(false);
+
+  useInViewContext(
+    ({ isInView, progressRatio }) => {
+      if (isInView) logImpressionCard(id, displayedPosition);
+
+      const isNowVisible = progressRatio >= CONTAINER_IMPRESSION_THRESHOLD;
+      if (isNowVisible && !isContainerVisibleRef.current && location) {
+        const page = getCurrentTrackingPage();
+        track("container_impression", { page, location });
+      }
+      isContainerVisibleRef.current = isNowVisible;
+    },
+    [logImpressionCard, id, displayedPosition, location],
+    ref,
+  );
+
+  return <View ref={ref}>{children}</View>;
+}

@@ -1,0 +1,7 @@
+{
+  "extends": ["./tsconfig", "@support/tsconfig/lib/build"],
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false
+  }
+}

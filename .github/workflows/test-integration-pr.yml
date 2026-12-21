@@ -1,0 +1,91 @@
+name: "[Common] - Integration - PR"
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-integration-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  is-affected:
+    outputs:
+      is-affected: ${{ steps.affected.outputs.is-affected }}
+      paths: ${{ steps.affected.outputs.paths }}
+      coins: ${{ steps.affected.outputs.coins }}
+    runs-on: ubuntu-22.04
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/live-common-affected@develop
+        id: affected
+
+  integration-tests:
+    name: "Integration Tests"
+    permissions:
+      id-token: write
+      contents: read
+    needs: is-affected
+    if: ${{ needs.is-affected.outputs.is-affected == 'true' }}
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+      FORCE_COLOR: 3
+      CI_OS: ubuntu-22.04
+
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-22.04' || 'ledger-wallet-4cpu-aws-public-cached' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: JFrog npm auth
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: Install dependencies
+        run: pnpm i --frozen-lockfile --filter="live-common..." --filter="ledger-live" --filter="@ledgerhq/ledger-wallet-framework"
+
+      - name: Build
+        run: pnpm exec nx run @ledgerhq/live-common:build
+
+      - name: Test
+        shell: bash
+        env:
+          COINS: ${{ needs.is-affected.outputs.coins }}
+          VERBOSE_FILE: logs.txt
+        run: |
+          for COIN in $COINS; do
+            echo "families/$COIN" | xargs pnpm common ci-test-integration
+            git diff --exit-code libs/ledger-live-common/src
+          done
+      - name: Test Ledger Wallet framework
+        shell: bash
+        if: ${{ contains(needs.is-affected.outputs.paths, 'ledger-wallet-framework/') }}
+        run: pnpm --filter @ledgerhq/ledger-wallet-framework test-integ
+      - name: (On Failure) Upload live-common snapshots and source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: live-common-src-ubuntu-22.04
+          path: |
+            libs/ledger-live-common/src
+      - name: (On Failure) Upload logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: logs.txt
+          path: logs.txt

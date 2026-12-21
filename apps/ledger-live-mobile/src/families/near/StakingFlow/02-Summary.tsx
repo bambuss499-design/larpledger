@@ -1,0 +1,418 @@
+import { TrackScreen } from "@shared/analytics-react";
+import { getAccountCurrency, getMainAccount } from "@ledgerhq/live-common/account/index";
+import { useAccountBridge } from "@ledgerhq/live-common/bridge/useAccountBridge";
+import useBridgeTransaction from "@ledgerhq/live-common/bridge/useBridgeTransaction";
+import { formatCurrencyUnit, getCurrencyColor } from "@ledgerhq/live-common/currencies/index";
+import { useLedgerFirstShuffledValidatorsNear } from "@ledgerhq/live-common/families/near/react";
+import {
+  NearValidatorItem,
+  NearAccount,
+  Transaction as NearTransaction,
+} from "@ledgerhq/live-common/families/near/types";
+import { FIGMENT_NEAR_VALIDATOR_ADDRESS } from "@ledgerhq/live-common/families/near/constants";
+import { getMaxAmount } from "@ledgerhq/live-common/families/near/logic";
+import { AccountLike } from "@ledgerhq/types-live";
+import { Text, Icons } from "@ledgerhq/native-ui";
+import { useTheme } from "@react-navigation/native";
+import BigNumber from "bignumber.js";
+import invariant from "invariant";
+import React, { ReactNode, useCallback, useEffect, useMemo } from "react";
+import { Trans } from "~/context/Locale";
+import { Animated, StyleSheet, View, TextStyle, StyleProp } from "react-native";
+import SafeAreaView from "~/components/SafeAreaView";
+import { rgba } from "../../../colors";
+import Button from "~/components/Button";
+import Circle from "~/components/Circle";
+import CurrencyIcon from "~/components/CurrencyIcon";
+import CurrencyUnitValue from "~/components/CurrencyUnitValue";
+import Touchable from "~/components/Touchable";
+import { ScreenName } from "~/const";
+import DelegatingContainer from "../../tezos/DelegatingContainer";
+import ValidatorImage from "../shared/ValidatorImage";
+import LText from "~/components/LText";
+import TranslatedError from "~/components/TranslatedError";
+import { getFirstStatusError, hasStatusError } from "../../helpers";
+import type { BaseComposite, StackNavigatorProps } from "~/components/RootNavigator/types/helpers";
+import type { NearStakingFlowParamList } from "./types";
+import { useAccountUnit } from "LLM/hooks/useAccountUnit";
+import { useAccountScreen } from "LLM/hooks/useAccountScreen";
+import { useChangeValidatorRotateAnim } from "../../shared/useChangeValidatorRotateAnim";
+
+type Props = BaseComposite<
+  StackNavigatorProps<NearStakingFlowParamList, ScreenName.NearStakingValidator>
+>;
+
+export default function StakingSummary({ navigation, route }: Props) {
+  const { validator } = route.params;
+  const { colors } = useTheme();
+  const { account, parentAccount } = useAccountScreen(route);
+
+  invariant(account, "account must be defined");
+
+  const validators = useLedgerFirstShuffledValidatorsNear("");
+  const mainAccount = getMainAccount(account, parentAccount);
+  const bridge = useAccountBridge<NearTransaction>(account, undefined);
+
+  const chosenValidator = useMemo(() => {
+    if (validator !== undefined) {
+      return validator;
+    }
+
+    return validators[0];
+  }, [validators, validator]);
+
+  const { transaction, setTransaction, status, bridgePending, bridgeError } = useBridgeTransaction(
+    bridge,
+    () => {
+      const tx = route.params.transaction;
+
+      if (!tx) {
+        const t = bridge.createTransaction(mainAccount);
+
+        return {
+          account,
+          transaction: bridge.updateTransaction(t, {
+            mode: "stake",
+            // Validators load asynchronously; the effect below fills the recipient in once they arrive.
+            recipient: chosenValidator?.validatorAddress ?? "",
+          }),
+        };
+      }
+
+      return { account, transaction: tx };
+    },
+  );
+
+  invariant(transaction, "transaction must be defined");
+  invariant(transaction.family === "near", "transaction near");
+
+  useEffect(() => {
+    if (chosenValidator && chosenValidator.validatorAddress !== transaction.recipient) {
+      setTransaction(
+        bridge.updateTransaction(transaction, {
+          recipient: chosenValidator.validatorAddress,
+        }),
+      );
+    }
+  }, [bridge, setTransaction, chosenValidator, transaction]);
+
+  const { rotate, resetRotation } = useChangeValidatorRotateAnim();
+
+  const onChangeValidator = useCallback(() => {
+    resetRotation();
+    navigation.navigate(ScreenName.NearStakingValidatorSelect, {
+      ...route.params,
+      transaction,
+    });
+  }, [resetRotation, navigation, transaction, route.params]);
+
+  const currency = getAccountCurrency(account);
+  const color = getCurrencyColor(currency);
+
+  const onChangeAmount = () => {
+    // The amount screen requires a validator and its header dereferences it, so stay put until
+    // the asynchronous validator fetch has produced one.
+    if (!chosenValidator) return;
+    navigation.navigate(ScreenName.NearStakingAmount, {
+      ...route.params,
+      transaction,
+      validator: chosenValidator,
+      max: getMaxAmount(account as NearAccount, transaction, transaction.fees),
+      value: transaction.amount,
+      nextScreen: ScreenName.NearStakingValidator,
+    });
+  };
+
+  const onContinue = useCallback(async () => {
+    navigation.navigate(ScreenName.NearStakingSelectDevice, {
+      source: route.params.source,
+      accountId: account.id,
+      parentId: parentAccount?.id,
+      transaction,
+      status,
+    });
+  }, [status, account, parentAccount?.id, navigation, transaction, route.params.source]);
+
+  const error =
+    transaction.amount.eq(0) || bridgePending ? null : getFirstStatusError(status, "errors");
+  const warning = getFirstStatusError(status, "warnings");
+  const hasErrors = hasStatusError(status);
+
+  return (
+    <SafeAreaView
+      edges={["left", "right", "bottom"]}
+      style={[styles.root, { backgroundColor: colors.background }]}
+    >
+      <TrackScreen
+        category="DelegationFlow"
+        name={route.params.skipStartedStep ? "Step Starter" : "Summary"}
+        screen="Summary"
+        flow="stake"
+        action="staking"
+        currency="near"
+      />
+
+      <View style={styles.body}>
+        <DelegatingContainer
+          left={
+            <View style={styles.delegatingAccount}>
+              <Circle size={64} bg={rgba(color, 0.2)}>
+                <CurrencyIcon size={32} currency={currency} />
+              </Circle>
+              <AccountBalanceTag account={account} />
+            </View>
+          }
+          right={
+            <Touchable event="StakingFlowSummaryChangeCircleBtn" onPress={onChangeValidator}>
+              <Circle size={70} style={[styles.validatorCircle, { borderColor: colors.primary }]}>
+                <Animated.View
+                  style={{
+                    transform: [
+                      {
+                        rotate,
+                      },
+                    ],
+                  }}
+                >
+                  <ValidatorImage
+                    isLedger={chosenValidator?.validatorAddress === FIGMENT_NEAR_VALIDATOR_ADDRESS}
+                    name={chosenValidator?.validatorAddress}
+                  />
+                </Animated.View>
+                <ChangeValidator />
+              </Circle>
+            </Touchable>
+          }
+        />
+
+        <View style={styles.summary}>
+          <SummaryWords
+            onChangeValidator={onChangeValidator}
+            onChangeAmount={onChangeAmount}
+            validator={chosenValidator}
+            account={account}
+            amount={transaction.amount}
+          />
+        </View>
+      </View>
+      <View style={styles.footer}>
+        <LText
+          style={[styles.fieldStatus]}
+          color={error ? "alert" : warning ? "orange" : "darkBlue"}
+          numberOfLines={2}
+        >
+          <TranslatedError error={error || warning} />
+        </LText>
+        <Button
+          event="SummaryContinue"
+          type="primary"
+          title={<Trans i18nKey="common.continue" />}
+          containerStyle={styles.continueButton}
+          onPress={onContinue}
+          disabled={bridgePending || !!bridgeError || hasErrors}
+          pending={bridgePending}
+          testID="near-summary-continue-button"
+        />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    flexDirection: "column",
+  },
+  body: {
+    flex: 1,
+    paddingHorizontal: 16,
+    justifyContent: "space-around",
+  },
+  validatorCircle: {
+    borderWidth: 1,
+    borderStyle: "dashed",
+  },
+  changeValidator: {
+    position: "absolute",
+    right: -4,
+    top: -4,
+  },
+  delegatingAccount: {
+    paddingTop: 26,
+    alignItems: "center",
+  },
+  accountBalanceTag: {
+    marginTop: 8,
+    borderRadius: 4,
+    padding: 4,
+    alignItems: "center",
+  },
+  accountBalanceTagText: {
+    fontSize: 11,
+  },
+  accountName: {
+    maxWidth: 180,
+  },
+  summary: {
+    alignItems: "center",
+    marginVertical: 30,
+  },
+  summaryLine: {
+    marginVertical: 10,
+    flexDirection: "row",
+    height: 40,
+    alignItems: "center",
+  },
+  summaryWords: {
+    marginRight: 6,
+    fontSize: 18,
+  },
+  validatorSelection: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 4,
+    height: 40,
+  },
+  validatorSelectionText: {
+    paddingHorizontal: 8,
+    fontSize: 18,
+    maxWidth: 240,
+  },
+  validatorSelectionIcon: {
+    borderTopRightRadius: 4,
+    borderBottomRightRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    width: 32,
+    height: 40,
+  },
+  footer: {
+    flexDirection: "column",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingTop: 24,
+    paddingBottom: 16,
+  },
+  continueButton: {
+    alignSelf: "stretch",
+    marginTop: 12,
+  },
+  fieldStatus: {
+    fontSize: 14,
+    textAlign: "center",
+  },
+});
+
+function SummaryWords({
+  validator,
+  account,
+  amount,
+  onChangeValidator,
+  onChangeAmount,
+}: {
+  validator?: NearValidatorItem;
+  account: AccountLike;
+  amount: BigNumber;
+  onChangeValidator: () => void;
+  onChangeAmount: () => void;
+}) {
+  const unit = useAccountUnit(account);
+  const formattedAmount = formatCurrencyUnit(unit, amount, {
+    disableRounding: true,
+    alwaysShowSign: false,
+    showCode: true,
+  });
+  return (
+    <>
+      <Line>
+        <Words>
+          <Trans i18nKey="near.staking.iStake" />
+        </Words>
+        <Touchable onPress={onChangeAmount}>
+          <Selectable name={formattedAmount} testID="near-delegation-summary-amount" />
+        </Touchable>
+      </Line>
+      <Line>
+        <Words>
+          <Trans i18nKey="delegation.to" />
+        </Words>
+        <Touchable onPress={onChangeValidator}>
+          <Selectable
+            name={validator?.validatorAddress ?? "-"}
+            testID="near-delegation-summary-validator"
+          />
+        </Touchable>
+      </Line>
+    </>
+  );
+}
+
+const AccountBalanceTag = ({ account }: { account: AccountLike }) => {
+  const unit = useAccountUnit(account);
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.accountBalanceTag, { backgroundColor: colors.border }]}>
+      <Text
+        fontWeight="semiBold"
+        numberOfLines={1}
+        style={styles.accountBalanceTagText}
+        color="smoke"
+      >
+        <CurrencyUnitValue showCode unit={unit} value={account.balance} />
+      </Text>
+    </View>
+  );
+};
+
+const ChangeValidator = () => {
+  const { colors } = useTheme();
+  return (
+    <Circle style={styles.changeValidator} bg={colors.primary} size={26}>
+      <Icons.PenEdit size="XS" />
+    </Circle>
+  );
+};
+
+const Line = ({ children }: { children: ReactNode }) => (
+  <View style={styles.summaryLine}>{children}</View>
+);
+
+const Words = ({
+  children,
+  highlighted,
+  style,
+}: {
+  children: ReactNode;
+  highlighted?: boolean;
+  style?: StyleProp<TextStyle>;
+}) => (
+  <Text
+    numberOfLines={1}
+    fontWeight={highlighted ? "bold" : "semiBold"}
+    style={[styles.summaryWords, style]}
+    color={highlighted ? "live" : "smoke"}
+  >
+    {children}
+  </Text>
+);
+
+const Selectable = ({ name, testID }: { name: string; readOnly?: boolean; testID: string }) => {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.validatorSelection, { backgroundColor: rgba(colors.primary, 0.2) }]}>
+      <Text
+        fontWeight="bold"
+        numberOfLines={1}
+        style={styles.validatorSelectionText}
+        color={colors.primary}
+        testID={testID}
+      >
+        {name}
+      </Text>
+
+      <View style={[styles.validatorSelectionIcon, { backgroundColor: colors.primary }]}>
+        <Icons.PenEdit size="XS" color={colors.text} />
+      </View>
+    </View>
+  );
+};

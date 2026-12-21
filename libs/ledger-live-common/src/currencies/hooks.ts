@@ -1,0 +1,11 @@
+import { useGetCounterValueIdsSortedByMarketCapQuery } from "@domain/api-market-countervalues";
+import { sortCurrenciesByIds } from "./sortByMarketcap";
+import type { Currency } from "@domain/entity-currency";
+
+/**
+ * Sorts the given currencies by marketcap.
+ */
+export const useCurrenciesByMarketcap = <C extends Currency>(currencies: C[]): C[] => {
+  const { data: ids } = useGetCounterValueIdsSortedByMarketCapQuery();
+  return ids ? sortCurrenciesByIds(currencies, ids) : currencies;
+};

@@ -1,0 +1,36 @@
+import { useCallback } from "react";
+import { useDispatch } from "~/context/hooks";
+
+import { useNavigation } from "@react-navigation/native";
+import { postOnboardingSetFinished } from "@ledgerhq/live-common/postOnboarding/actions";
+import { NavigatorName, ScreenName } from "~/const";
+import { useNotificationsPrompt } from "LLM/features/NotificationsPrompt";
+
+export type CompletePostOnboardingOptions = {
+  readonly skipPortfolioNavigation?: boolean;
+};
+
+export function useCompletePostOnboarding() {
+  const dispatch = useDispatch();
+  const navigation = useNavigation();
+
+  const { notifyFlowCompleted } = useNotificationsPrompt();
+
+  const closePostOnboarding = useCallback(
+    (options?: CompletePostOnboardingOptions) => {
+      notifyFlowCompleted("onboarding");
+
+      dispatch(postOnboardingSetFinished());
+
+      if (!options?.skipPortfolioNavigation) {
+        navigation.navigate(NavigatorName.Main, {
+          screen: NavigatorName.Portfolio,
+          params: { screen: ScreenName.Portfolio },
+        });
+      }
+    },
+    [dispatch, navigation, notifyFlowCompleted],
+  );
+
+  return closePostOnboarding;
+}

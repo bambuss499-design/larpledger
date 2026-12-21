@@ -1,0 +1,45 @@
+{
+  "rules": {
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          "lodash",
+          {
+            "name": "chalk",
+            "message": "Use styleText from \"node:util\" instead of chalk."
+          },
+          {
+            "name": "glob",
+            "message": "Use fs.promises.glob from \"node:fs\" instead of glob."
+          },
+          {
+            "name": "bignumber.js",
+            "importNames": [
+              "BigNumber"
+            ],
+            "message": "Import the default export: import BigNumber from \"bignumber.js\" (bignumber.js 11 types)."
+          }
+        ],
+        "patterns": [
+          {
+            "group": [
+              "@ledgerhq/live-common/lib/**",
+              "@ledgerhq/live-common/lib-es/**"
+            ],
+            "message": "Please remove the /lib import from live-common import."
+          },
+          {
+            "group": [
+              "@ledgerhq/live-common/currencies",
+              "@ledgerhq/live-common/currencies/index",
+              "@ledgerhq/live-common/currencies/helpers"
+            ],
+            "importNamePattern": "^(listCryptoCurrencies|getCryptoCurrencyById|hasCryptoCurrencyId|findCryptoCurrency|findCryptoCurrencyById|findCryptoCurrencyByScheme|findCryptoCurrencyByKeyword|findCryptoCurrencyByTicker|listFiatCurrencies|findFiatCurrencyByTicker|getFiatCurrencyByTicker|hasFiatCurrencyTicker)$",
+            "message": "Currency accessors are owned by the domain layer. Import crypto accessors from @domain/entity-currency-crypto and fiat accessors from @domain/entity-currency-fiat."
+          }
+        ]
+      }
+    ]
+  }
+}

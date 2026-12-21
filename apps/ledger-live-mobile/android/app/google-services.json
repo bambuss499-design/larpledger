@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "750497694072",
+    "firebase_url": "https://ledger-live-development-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "ledger-live-development",
+    "storage_bucket": "ledger-live-development.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:750497694072:android:14f460b362b84225bac88d",
+        "android_client_info": {
+          "package_name": "com.ledger.live.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDWIt0vi7fpMsjA0McSvRqSCL5VUctY4p4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

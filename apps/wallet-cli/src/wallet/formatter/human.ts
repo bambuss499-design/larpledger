@@ -1,0 +1,115 @@
+import BigNumber from "bignumber.js";
+import { findCryptoCurrencyById } from "@domain/entity-currency-crypto";
+import { formatCurrencyUnit } from "@ledgerhq/live-common/currencies/index";
+import type { Unit } from "@domain/entity-currency-unit";
+import type { CryptoAssetsStore, OperationType } from "@ledgerhq/types-live";
+import { colors } from "../../shared/ui";
+import type {
+  AccountDescriptor,
+  Balance,
+  Operation,
+  DiscoveredAccount,
+  TokenInfo,
+} from "../models";
+
+const TYPE_COLORS: Partial<Record<OperationType, (s: string) => string>> = {
+  IN: colors.green,
+  OUT: colors.red,
+  FEES: colors.yellow,
+  REWARD: colors.cyan,
+};
+
+export class HumanFormatter {
+  private readonly unitCache = new Map<string, Unit>();
+
+  constructor(private readonly cryptoAssetsStore: CryptoAssetsStore) {}
+
+  private async resolveUnit(assetId: string): Promise<Unit> {
+    const cached = this.unitCache.get(assetId);
+    if (cached) return cached;
+    const currency = findCryptoCurrencyById(assetId);
+    const unit =
+      currency?.units[0] ?? (await this.cryptoAssetsStore.findTokenById(assetId))?.units[0];
+    if (!unit) throw new Error(`Unknown currency or token: ${assetId}`);
+    this.unitCache.set(assetId, unit);
+    return unit;
+  }
+
+  async formatAmount(rawDecimal: string, assetId: string, knownUnit?: Unit): Promise<string> {
+    const unit = knownUnit ?? (await this.resolveUnit(assetId));
+    return formatCurrencyUnit(unit, new BigNumber(rawDecimal), { showCode: true });
+  }
+
+  formatBalanceAmount(b: Balance): Promise<string> {
+    return this.formatAmount(b.balance, b.assetId, b.kind === "token" ? b.token.unit : undefined);
+  }
+
+  /** @deprecated Use formatDiscoveredAccount — kept for any internal callers during migration. */
+  formatAccountDescriptor(d: AccountDescriptor): string {
+    const mode = d.derivationMode ? colors.dim(` (${d.derivationMode})`) : "";
+    const indexLabel = `#${d.index}`;
+    const label = `${colors.bold(colors.cyan(d.currencyId))} account ${colors.bold(indexLabel)}${mode}  ${d.freshAddress}`;
+    const idIndex = `${d.id}:${d.index}`;
+    return `${label}\n  ${colors.dim(idIndex)}`;
+  }
+
+  formatDiscoveredAccount(d: DiscoveredAccount): string {
+    return `${colors.bold(d.label)}  ${d.freshAddress}`;
+  }
+
+  async formatBalance(b: Balance): Promise<string> {
+    const amount = await this.formatBalanceAmount(b);
+    const colored = b.balance === "0" ? colors.dim(amount) : colors.green(amount);
+    if (b.kind === "native") return colored;
+    return `${colored} ${colors.dim(`(${b.assetId})`)}`;
+  }
+
+  formatTokenInfo(t: TokenInfo): string {
+    const lines = [
+      `ID:        ${colors.bold(t.id)}`,
+      `Ticker:    ${t.ticker}`,
+      `Name:      ${t.name}`,
+      `Contract:  ${t.contractAddress}`,
+      `Parent:    ${t.parentCurrencyId}`,
+      `Type:      ${t.tokenType}`,
+      `Decimals:  ${t.decimals}`,
+    ];
+    if (t.delisted) {
+      lines.push(colors.yellow("Warning: this token is delisted"));
+    }
+    return lines.join("\n");
+  }
+
+  static formatError(e: unknown): string {
+    if (e instanceof Error) return e.message;
+    try {
+      return JSON.stringify(e);
+    } catch {
+      return String(e);
+    }
+  }
+
+  async formatOperation(op: Operation, nativeCurrencyId: string): Promise<string> {
+    const [value, fee] = await Promise.all([
+      this.formatAmount(op.value, op.assetId, op.unit),
+      this.formatAmount(op.fee, nativeCurrencyId),
+    ]);
+    const date = colors.dim(formatDate(new Date(op.date)));
+    const block =
+      op.blockHeight == null ? colors.yellow("pending") : colors.dim(`#${op.blockHeight}`);
+    const from = op.senders[0] ?? "—";
+    const to = op.recipients[0] ?? "—";
+    const colorType = TYPE_COLORS[op.type] ?? colors.white;
+    const type = colorType(op.type.padEnd(6));
+    const feeLabel = colors.dim(`fee ${fee}`);
+    return `${date}  ${type}  ${colors.bold(value)}   ${from} → ${to}   ${feeLabel}   ${block}   ${colors.dim(op.hash)}`;
+  }
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function formatDate(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

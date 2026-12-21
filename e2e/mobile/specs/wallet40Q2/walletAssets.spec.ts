@@ -1,0 +1,94 @@
+import { Team } from "@ledgerhq/live-e2e-shared/enum/Team";
+import { setTeamOwner } from "@e2e/helpers/allure/allure-helper";
+import { liveDataOnEachApp, WALLET_WITH_MANY_STABLECOINS } from "@e2e/utils/seedAccounts";
+
+const TAGS = ["@NanoSP", "@LNS", "@NanoX", "@Stax", "@Flex", "@NanoGen5"];
+
+setTeamOwner(Team.WALLET_XP);
+describe("Wallet assets", () => {
+  const currency = Account.INJ_1.currency;
+
+  beforeAll(async () => {
+    await app.init({
+      speculosApp: currency.speculosApp,
+    });
+    await app.mainNavigation.waitForWallet40Ready();
+    await app.wallet40Drawers.closeWallet40BlockingDrawersIfVisible();
+  });
+
+  TAGS.forEach(tag => $Tag(tag));
+
+  $TmsLink("B2CQA-4839");
+  it(`[${currency.testLabel}] - Wallet assets empty state shows placeholders and add account CTA`, async () => {
+    await app.portfolio.checkCryptosListSectionVisible(4, true);
+    await app.portfolio.checkStablecoinsListSectionVisible(2, true);
+    await app.portfolio.checkTotalAssetItemCount(6);
+    await app.portfolio.checkAddAccountCtaVisible();
+  });
+
+  $TmsLink("B2CQA-4840");
+  it(`[${currency.testLabel}] - Selecting an asset opens its asset detail page`, async () => {
+    await app.portfolio.tapFirstAssetItemW40();
+    await app.market.expectAssetPageVisible();
+    await app.market.leaveAssetPage();
+    await app.mainNavigation.waitForWallet40Ready();
+  });
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Wallet assets", () => {
+  const tmsLinks = ["B2CQA-4841"];
+
+  beforeAll(async () => {
+    await app.init({ cliCommandsOnApp: liveDataOnEachApp([Account.BTC_NATIVE_SEGWIT_1]) });
+    await app.mainNavigation.waitForWallet40Ready();
+    await app.wallet40Drawers.closeWallet40BlockingDrawersIfVisible();
+  });
+
+  tmsLinks.forEach(link => $TmsLink(link));
+  TAGS.forEach(tag => $Tag(tag));
+
+  it(`[${Currency.BTC.testLabel}] - Wallet assets section with fewer than 6 cryptos and stablecoins`, async () => {
+    await app.portfolio.checkCryptosListSectionVisible(4);
+    await app.portfolio.checkStablecoinsListSectionVisible(2);
+    await app.portfolio.checkTotalAssetItemCount(6);
+    await app.portfolio.checkAssetVisible("Bitcoin");
+  });
+});
+
+setTeamOwner(Team.WALLET_XP);
+describe("Wallet assets", () => {
+  beforeAll(async () => {
+    await app.init({
+      ...WALLET_WITH_MANY_STABLECOINS,
+    });
+    await app.mainNavigation.waitForWallet40Ready();
+    await app.wallet40Drawers.closeWallet40BlockingDrawersIfVisible();
+  });
+
+  TAGS.forEach(tag => $Tag(tag));
+
+  ["B2CQA-4834", "B2CQA-4837"].forEach(link => $TmsLink(link));
+  it("Wallet assets section caps cryptos at 6", async () => {
+    await app.portfolio.checkCryptosListSectionVisible(6);
+    await app.portfolio.checkCryptosSectionAssetItemCount(6);
+    await app.portfolio.checkAssetVisible("Ethereum");
+    await app.portfolio.checkAssetVisible("Bitcoin");
+    await app.portfolio.tapCryptosSectionTitle();
+    await app.portfolio.checkCryptoListPageVisible();
+    await app.common.goToPreviousPage();
+    await app.mainNavigation.waitForWallet40Ready();
+  });
+
+  $TmsLink("B2CQA-4838");
+  it("Wallet assets section caps stablecoins at 6", async () => {
+    await app.portfolio.checkStablecoinsListSectionVisible(6);
+    await app.portfolio.checkStablecoinsSectionAssetItemCount(6);
+    await app.portfolio.checkAssetVisible("Tether USD");
+    await app.portfolio.checkAssetVisible("USD Coin");
+    await app.portfolio.tapStablecoinsSectionTitle();
+    await app.portfolio.checkStablecoinListPageVisible();
+    await app.common.goToPreviousPage();
+    await app.mainNavigation.waitForWallet40Ready();
+  });
+});

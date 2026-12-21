@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import { ContactIdSchema, type ContactId } from "@domain/entity-contact";
+import {
+  useContactDisplayName,
+  useContacts,
+  useContactsMeContact,
+  type ContactDeviceIntentsPort,
+} from "@features/platform-contacts";
+import {
+  type ContactsViewProps,
+  CONTACTS_EVENT_SOURCE,
+  CONTACTS_PAGE_EVENTS,
+  trackContactsAddAddressClick,
+  trackContactsListContactOpen,
+} from "@features/flow-contacts";
+import {
+  useContactDetailSharedState,
+  useEmptyContactDetail,
+  usePopulatedContactDetail,
+  useContactAddressDetailDialog,
+  type ContactAddressDetailDialogProps,
+  type ContactDetailViewProps,
+} from "@features/flow-contacts-detail";
+import type { AddAddressContact } from "@features/flow-contacts-add-address";
+import { buildNavigationBackState } from "LLD/utils/navigationBackPath";
+import { useContactsAnalytics } from "../../analytics";
+import { useContactAddressDetailActionsAdapter } from "./useContactAddressDetailActionsAdapter";
+import {
+  useContactDetailActionParam,
+  type ContactDetailActionHandlers,
+} from "./useContactDetailActionParam";
+import { useContactDetailEditDeleteAdapter } from "./useContactDetailEditDeleteAdapter";
+import { CRYPTO_ADDRESSES_BACK_PATH_STATE_KEY } from "LLD/features/CryptoAddresses/utils/cryptoAddressesLocationState";
+
+export function useContactDetailPaneAdapter(
+  onAddAddress: (contact: AddAddressContact) => void,
+  deviceIntents: ContactDeviceIntentsPort,
+): Readonly<{
+  detail: ContactDetailViewProps | undefined;
+  addressDetailDialog: ContactAddressDetailDialogProps;
+  editDeleteDialogs: ReturnType<typeof useContactDetailEditDeleteAdapter>;
+  addressDetailActionsDialogs: ReturnType<typeof useContactAddressDetailActionsAdapter>;
+  onOpenContact: ContactsViewProps["onOpenContact"];
+  onSelectContact: (contactId: ContactId) => void;
+}> {
+  const navigate = useNavigate();
+  const analytics = useContactsAnalytics();
+  const meContact = useContactsMeContact();
+  const contacts = useContacts();
+  const trackedContactDetailId = useRef<ContactId | undefined>(undefined);
+  const trackedAddressDetailId = useRef<string | undefined>(undefined);
+  const [searchParams] = useSearchParams();
+
+  const initialDetailContactId = useMemo<ContactId>(() => {
+    const parsed = ContactIdSchema.safeParse(searchParams.get("contactId"));
+    if (parsed.success && contacts.some(contact => contact.id === parsed.data)) {
+      return parsed.data;
+    }
+    return meContact.id;
+  }, [contacts, meContact.id, searchParams]);
+
+  const [detailContactId, setDetailContactId] = useState<ContactId | undefined>(
+    initialDetailContactId,
+  );
+  const onDeleteSuccess = useCallback(() => {
+    setDetailContactId(meContact.id);
+  }, [meContact.id]);
+  const editDeleteDialogs = useContactDetailEditDeleteAdapter(
+    detailContactId,
+    onDeleteSuccess,
+    deviceIntents,
+  );
+  const emptyContact = useEmptyContactDetail(detailContactId);
+  const populatedContactDetail = usePopulatedContactDetail(detailContactId);
+  const {
+    isOpen,
+    selection,
+    onOpenAddressDetail,
+    onClose: onCloseAddressDetail,
+    clearSelection,
+  } = useContactAddressDetailDialog(populatedContactDetail);
+  const addressDetailAsset = selection?.network.networkTicker;
+  const addressDetailNetwork = selection?.network.networkName;
+  const addressDetailActionsDialogs = useContactAddressDetailActionsAdapter(
+    detailContactId,
+    selection?.row?.addressId,
+    onCloseAddressDetail,
+    deviceIntents,
+    addressDetailAsset,
+    addressDetailNetwork,
+  );
+  const detailSharedState = useContactDetailSharedState(detailContactId);
+  const onOpenLedgerWalletAccounts = useCallback(() => {
+    navigate(
+      "/cryptos",
+      buildNavigationBackState(CRYPTO_ADDRESSES_BACK_PATH_STATE_KEY, "/contacts"),
+    );
+  }, [navigate]);
+  const selectContact = useCallback(
+    (contactId: ContactId) => {
+      setDetailContactId(contactId);
+      clearSelection();
+    },
+    [clearSelection],
+  );
+  const openContact = useCallback(
+    (contactId: ContactId) => {
+      trackContactsListContactOpen(analytics, contactId, meContact.id);
+      selectContact(contactId);
+    },
+    [analytics, meContact.id, selectContact],
+  );
+  const handleAddAddress = useCallback(
+    (contact: AddAddressContact) => {
+      trackContactsAddAddressClick(analytics, contact.id, meContact.id);
+      onAddAddress(contact);
+    },
+    [analytics, meContact.id, onAddAddress],
+  );
+  const detail = useMemo<ContactDetailViewProps | undefined>(() => {
+    const contact = populatedContactDetail?.contact ?? emptyContact;
+
+    if (!contact) {
+      return undefined;
+    }
+
+    return {
+      contact,
+      onAddAddress: () => handleAddAddress(contact),
+      ledgerWalletAccountsIntent: detailSharedState?.ledgerWalletAccountsIntent,
+      onOpenLedgerWalletAccounts,
+      ...(populatedContactDetail
+        ? {
+            addressGroups: populatedContactDetail.addressGroups,
+            onOpenAddressDetail,
+          }
+        : {}),
+      detailActions: editDeleteDialogs.detailActions,
+    };
+  }, [
+    detailSharedState?.ledgerWalletAccountsIntent,
+    emptyContact,
+    editDeleteDialogs.detailActions,
+    handleAddAddress,
+    onOpenLedgerWalletAccounts,
+    onOpenAddressDetail,
+    populatedContactDetail,
+  ]);
+  const getDisplayName = useContactDisplayName();
+  const dialogContact = populatedContactDetail?.contact ?? emptyContact;
+  const addressDetailDialog = useMemo<ContactAddressDetailDialogProps>(() => {
+    const isAddressActionDialogOpen =
+      addressDetailActionsDialogs.deleteDialog.isOpen ||
+      addressDetailActionsDialogs.signerMismatchDialog.isOpen ||
+      addressDetailActionsDialogs.renameDialog.isOpen;
+
+    return {
+      isOpen: isOpen && !isAddressActionDialogOpen,
+      contactName: dialogContact ? getDisplayName(dialogContact) : "",
+      row: selection?.row,
+      network: selection?.network,
+      onClose: onCloseAddressDetail,
+      ...addressDetailActionsDialogs.addressDetailDialog,
+    };
+  }, [
+    addressDetailActionsDialogs.addressDetailDialog,
+    addressDetailActionsDialogs.deleteDialog.isOpen,
+    addressDetailActionsDialogs.renameDialog.isOpen,
+    addressDetailActionsDialogs.signerMismatchDialog.isOpen,
+    dialogContact,
+    getDisplayName,
+    isOpen,
+    onCloseAddressDetail,
+    selection?.network,
+    selection?.row,
+  ]);
+
+  useEffect(() => {
+    if (detailContactId === undefined) {
+      return;
+    }
+
+    if (trackedContactDetailId.current === detailContactId) {
+      return;
+    }
+
+    trackedContactDetailId.current = detailContactId;
+    analytics.trackPage(CONTACTS_PAGE_EVENTS.CONTACT_DETAIL, {
+      source: CONTACTS_EVENT_SOURCE.CONTACT_DETAIL,
+      isSelf: detailContactId === meContact.id,
+    });
+  }, [analytics, detailContactId, meContact.id]);
+
+  useEffect(() => {
+    const addressKey =
+      isOpen && selection ? `${selection.row.addressId}:${selection.network.networkId}` : undefined;
+
+    if (addressKey === undefined || trackedAddressDetailId.current === addressKey) {
+      return;
+    }
+
+    trackedAddressDetailId.current = addressKey;
+    analytics.trackPage(CONTACTS_PAGE_EVENTS.ADDRESS_DETAIL, {
+      source: CONTACTS_EVENT_SOURCE.ADDRESS_DETAIL,
+      network: selection!.network.networkName,
+      asset: selection!.network.networkTicker,
+    });
+  }, [analytics, isOpen, selection]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      trackedAddressDetailId.current = undefined;
+    }
+  }, [isOpen]);
+
+  const contactDetailActions = useMemo<ContactDetailActionHandlers<AddAddressContact>>(
+    () => ({ "add-address": handleAddAddress }),
+    [handleAddAddress],
+  );
+  useContactDetailActionParam(
+    populatedContactDetail?.contact ?? emptyContact,
+    contactDetailActions,
+  );
+
+  return {
+    detail,
+    addressDetailDialog,
+    editDeleteDialogs,
+    addressDetailActionsDialogs,
+    onOpenContact: openContact,
+    onSelectContact: selectContact,
+  };
+}

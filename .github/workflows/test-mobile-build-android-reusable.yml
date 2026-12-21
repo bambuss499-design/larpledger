@@ -1,0 +1,327 @@
+name: "[Mobile] - Test Build Android - Called"
+
+on:
+  workflow_call:
+    inputs:
+      disable-nx-cache:
+        description: Skip Nx cache for nx-step runs
+        required: false
+        type: boolean
+        default: false
+      ref:
+        description: Ref to checkout
+        required: false
+        type: string
+      build-android-native:
+        description: Whether to build the iOS native app
+        required: false
+        type: boolean
+        default: true
+      build-android-js:
+        description: Whether to build the iOS JS bundle
+        required: false
+        type: boolean
+        default: true
+      android-native-cache-key:
+        description: The cache key to use for the iOS native build
+        required: false
+        type: string
+        default: "detox-ios-native-cache"
+      android-js-cache-key:
+        description: The cache key to use for the iOS JS bundle
+        required: false
+        type: string
+        default: "detox-ios-js-cache"
+      production_firebase:
+        description: Whether to build the Android app for production Firebase
+        required: false
+        type: boolean
+        default: false
+      test-framework:
+        description: Test framework (detox or wdio)
+        required: false
+        type: string
+        default: "detox"
+      build-mode:
+        description: Build mode (split or full)
+        required: false
+        type: string
+        default: "split"
+    secrets:
+      AWS_ACCOUNT_ID_PROD:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_BRANCH:
+        required: true
+      AWS_CACHE_OIDC_ROLE_ARN_DEVELOP:
+        required: true
+      AWS_CACHE_REGION:
+        required: true
+      AWS_CACHE_ROLE_NAME:
+        required: true
+      CARD_BAANX_API_URL:
+        required: false
+      CARD_BAANX_CLIENT_KEY:
+        required: false
+      CARD_BAANX_HOSTED_UI:
+        required: false
+      CARD_OAUTH_REDIRECT_URI:
+        required: false
+      NX_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: |
+          If you run this manually, and want to run on a PR, the correct ref should be refs/pull/{PR_NUMBER}/merge to
+          have the "normal" scenario involving checking out a merge commit between your branch and the base branch.
+          If you want to run only on a branch or specific commit, you can use either the sha or the branch name instead (prefer the first verion for PRs).
+        type: string
+        required: false
+      build-android-native:
+        description: Whether to build the Android native app
+        required: true
+        type: boolean
+        default: true
+      build-android-js:
+        description: Whether to build the Android JS bundle
+        required: true
+        type: boolean
+        default: true
+      android-native-cache-key:
+        description: The cache key to use for the Android native build
+        required: false
+        type: string
+        default: "detox-ios-native-cache"
+      android-js-cache-key:
+        description: The cache key to use for the Android JS bundle
+        required: false
+        type: string
+        default: "detox-ios-js-cache"
+      production_firebase:
+        description: Whether to build the Android app for production Firebase
+        required: false
+        type: boolean
+        default: false
+      test-framework:
+        description: Test framework (detox or wdio)
+        required: false
+        type: choice
+        options:
+          - detox
+          - wdio
+        default: "detox"
+      build-mode:
+        description: Build mode (split or full)
+        required: false
+        type: string
+        default: "split"
+
+permissions:
+  contents: read
+
+env:
+  SHOULD_UPLOAD: ${{ (github.event_name == 'push' && contains(fromJson('["develop", "main"]'), github.ref_name)) }}
+  cache-bucket: ll-nx-cache
+  ANDROID_APK_PATH_DETOX: apps/ledger-live-mobile/android/app/build/outputs/apk/detox${{ inputs.production_firebase == true && 'PreRelease' || '' }}/app-x86_64-detox${{ inputs.production_firebase == true && 'PreRelease' || '' }}.apk
+  ANDROID_APK_PATH_E2E: apps/ledger-live-mobile/android/app/build/outputs/apk/e2e${{ inputs.production_firebase == true && 'PreRelease' || '' }}/app-x86_64-e2e${{ inputs.production_firebase == true && 'PreRelease' || '' }}.apk
+  ANDROID_JSBUNDLE_PATH: apps/ledger-live-mobile/main.jsbundle
+  ANDROID_TESTBINARY_PATH: apps/ledger-live-mobile/android/app/build/outputs/apk/androidTest/detox${{ inputs.production_firebase == true && 'PreRelease' || '' }}/app-detox${{ inputs.production_firebase == true && 'PreRelease' || '' }}-androidTest.apk
+
+jobs:
+  build-android-native:
+    name: "Android Build Native"
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ledger-wallet-8cpu-aws-public-cached
+    if: ${{ inputs.build-android-native == true }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          repository: LedgerHQ/ledger-live
+          persist-credentials: false
+
+      - name: Setup the caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        id: setup-caches
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - name: JFrog Maven auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-maven-auth@develop
+        with:
+          url: ${{ vars.ARTIFACTORY_MAVEN_URL }}
+
+      - name: setup JDK 17
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: "zulu"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: setup Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
+        with:
+          packages: "platform-tools"
+
+        # https://github.blog/changelog/2023-02-23-hardware-accelerated-android-virtualization-on-actions-windows-and-linux-larger-hosted-runners/
+      - name: Enable KVM group perms
+        run: |
+          # aws-public runners have no /dev/kvm, and the build does not need it
+          if [ ! -e /dev/kvm ]; then echo "no /dev/kvm, skipping"; exit 0; fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Fix emulator directory permissions
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          if [ -d "$SDK/emulator" ]; then
+            sudo chown -R $(whoami):$(id -ng) "$SDK/emulator"
+          fi
+
+      - name: Install dependencies
+        run: |
+          pnpm i --frozen-lockfile --filter="live-mobile..." --filter="ledger-live" --filter="live-cli*..." --unsafe-perm
+
+      - name: Build Android app (WDIO)
+        if: ${{ inputs.test-framework == 'wdio' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/nx-step@develop
+        env:
+          SKIP_JS_BUNDLING: ${{ inputs.build-mode == 'full' && 'false' || 'true' }}
+          E2E_ANDROID_ABI: x86_64
+          CARD_BAANX_API_URL: ${{ secrets.CARD_BAANX_API_URL }}
+          CARD_BAANX_CLIENT_KEY: ${{ secrets.CARD_BAANX_CLIENT_KEY }}
+          CARD_BAANX_HOSTED_UI: ${{ secrets.CARD_BAANX_HOSTED_UI }}
+          CARD_OAUTH_REDIRECT_URI: ${{ secrets.CARD_OAUTH_REDIRECT_URI }}
+        with:
+          command: GITHUB_STEP_SUMMARY=/dev/null pnpm exec nx run live-mobile:e2e:build:android${{ inputs.production_firebase == true && '-prerelease' || '' }}
+          disable_cache: ${{ inputs.disable-nx-cache || false }}
+
+      - name: Build Android app (Detox)
+        if: ${{ inputs.test-framework == 'detox' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/nx-step@develop
+        env:
+          PRODUCTION: ${{ inputs.production_firebase }}
+          SKIP_JS_BUNDLING: "true"
+          CARD_BAANX_API_URL: ${{ secrets.CARD_BAANX_API_URL }}
+          CARD_BAANX_CLIENT_KEY: ${{ secrets.CARD_BAANX_CLIENT_KEY }}
+          CARD_BAANX_HOSTED_UI: ${{ secrets.CARD_BAANX_HOSTED_UI }}
+          CARD_OAUTH_REDIRECT_URI: ${{ secrets.CARD_OAUTH_REDIRECT_URI }}
+        with:
+          command: GITHUB_STEP_SUMMARY=/dev/null pnpm exec nx run live-mobile:e2e:build -- -p android -b $([[ "$PRODUCTION" == "true" ]] && printf %s '--production')
+          disable_cache: ${{ inputs.disable-nx-cache || false }}
+
+      - name: Upload Native Build (WDIO)
+        if: ${{ inputs.test-framework == 'wdio' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/cache/upload@develop
+        with:
+          path: ${{ github.workspace }}/${{ env.ANDROID_APK_PATH_E2E }}
+          key: ${{ inputs.android-native-cache-key }}
+          accessKey: ${{ env.AWS_ACCESS_KEY_ID }}
+          secretKey: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          sessionToken: ${{ env.AWS_SESSION_TOKEN}}
+          bucket: ${{ env.cache-bucket }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: Upload Native Build (Detox)
+        if: ${{ inputs.test-framework == 'detox' }}
+        uses: LedgerHQ/ledger-live/tools/actions/composites/cache/upload@develop
+        with:
+          path: |
+            ${{ github.workspace }}/${{ env.ANDROID_APK_PATH_DETOX }}
+            ${{ github.workspace }}/${{ env.ANDROID_TESTBINARY_PATH }}
+          key: ${{ inputs.android-native-cache-key }}
+          accessKey: ${{ env.AWS_ACCESS_KEY_ID }}
+          secretKey: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          sessionToken: ${{ env.AWS_SESSION_TOKEN}}
+          bucket: ${{ env.cache-bucket }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+  build-android-js:
+    name: "Android Build JS"
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ledger-wallet-8cpu-aws-public-cached
+    timeout-minutes: 20
+    if: ${{ inputs.build-android-js == true && (inputs.test-framework != 'wdio' || inputs.build-mode != 'full') }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6
+        id: aws
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID_PROD }}:role/${{ secrets.AWS_CACHE_ROLE_NAME }}
+          aws-region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          repository: LedgerHQ/ledger-live
+          persist-credentials: false
+
+      - name: setup caches
+        id: setup-caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          skip-pod-cache: "true"
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        name: install dependencies
+        id: install-dependencies
+        with:
+          max_attempts: 2
+          timeout_minutes: 15
+          command: pnpm i --frozen-lockfile --filter="live-mobile..." --filter="ledger-live" --unsafe-perm
+          new_command_on_retry: rm -rf ~/.cocoapods/ && pnpm clean && pnpm i --frozen-lockfile --filter="live-mobile..." --filter="ledger-live" --unsafe-perm
+
+      # The mobile postinstall writes a dev .env that nx run would load into the bundle and its hash;
+      # without it the hash matches the one the affected job computes
+      - name: Remove the dev .env
+        run: rm -f apps/ledger-live-mobile/.env
+
+      - name: Build JS bundle
+        uses: LedgerHQ/ledger-live/tools/actions/composites/nx-step@develop
+        env:
+          DETOX: ${{ inputs.test-framework == 'detox' && '1' || '0' }}
+          ENVFILE: ${{ inputs.test-framework == 'wdio' && (inputs.production_firebase == true && '.env.e2e.prerelease' || '.env.e2e') || '' }}
+        with:
+          command: GITHUB_STEP_SUMMARY=/dev/null pnpm exec nx run live-mobile:e2e:bundle:android
+          disable_cache: ${{ inputs.disable-nx-cache || false }}
+
+      - name: Upload Detox JS Build
+        uses: LedgerHQ/ledger-live/tools/actions/composites/cache/upload@develop
+        with:
+          path: ${{ github.workspace }}/${{ env.ANDROID_JSBUNDLE_PATH }}
+          key: ${{ inputs.android-js-cache-key }}
+          accessKey: ${{ env.AWS_ACCESS_KEY_ID }}
+          secretKey: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          sessionToken: ${{ env.AWS_SESSION_TOKEN}}
+          bucket: ${{ env.cache-bucket }}
+          region: ${{ secrets.AWS_CACHE_REGION }}

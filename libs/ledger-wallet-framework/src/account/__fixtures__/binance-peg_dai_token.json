@@ -1,0 +1,19 @@
+{
+    "type": "TokenCurrency",
+    "id": "bsc/bep20/binance-peg_dai_token",
+    "ledgerSignature": "3044022032f0a880722af8c9e2196b5c0fc5273e2088f23692bdd2b35f6cf41c4001213f02205226e2023e409c73b031c790c64ae24db67c04b0aefd0d979b8c5002ca969b7b",
+    "contractAddress": "0x1AF3F329e8BE154074D8769D1FFa4eE058B1DBc3",
+    "parentCurrencyId": "bsc",
+    "tokenType": "bep20",
+    "name": "Binance-Peg Dai Token",
+    "ticker": "DAI",
+    "delisted": false,
+    "disableCountervalue": false,
+    "units": [
+        {
+            "name": "Binance-Peg Dai Token",
+            "code": "DAI",
+            "magnitude": 18
+        }
+    ]
+}

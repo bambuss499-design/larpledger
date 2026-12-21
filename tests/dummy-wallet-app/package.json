@@ -1,0 +1,47 @@
+{
+  "name": "@ledgerhq/dummy-wallet-app",
+  "version": "0.19.5",
+  "private": true,
+  "dependencies": {
+    "@ledgerhq/hw-app-eth": "workspace:*",
+    "@ledgerhq/hw-transport": "catalog:",
+    "@ledgerhq/live-common": "workspace:*",
+    "@ledgerhq/wallet-api-client": "catalog:",
+    "@ledgerhq/wallet-api-client-react": "catalog:",
+    "@ledgerhq/wallet-api-deeplink-module": "workspace:*",
+    "@ledgerhq/wallet-api-simulator": "catalog:",
+    "@solana/web3.js": "catalog:",
+    "bignumber.js": "^9.1.2",
+    "buffer": "^6.0.3",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "scripts": {
+    "start": "rspack serve",
+    "build": "rspack build",
+    "lint": "oxlint . --deny-warnings",
+    "lint:fix": "oxfmt . && oxlint . --fix"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "devDependencies": {
+    "@rspack/cli": "catalog:",
+    "@rspack/core": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
+  }
+}

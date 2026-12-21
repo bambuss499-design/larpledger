@@ -1,0 +1,39 @@
+import React, { useMemo } from "react";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useTheme } from "styled-components/native";
+import { useFeature } from "@features/platform-feature-flags";
+import { ScreenName } from "~/const";
+import { getStackNavigatorConfig } from "~/navigation/navigatorConfig";
+import Discover from "~/screens/Discover";
+import { Catalog } from "~/screens/Platform";
+import { DiscoverNavigatorStackParamList } from "./types/DiscoverNavigator";
+
+export default function DiscoverNavigator() {
+  const { colors } = useTheme();
+  const stackNavigationConfig = useMemo(() => getStackNavigatorConfig(colors, true), [colors]);
+
+  const config = useFeature("discover");
+
+  return (
+    <Stack.Navigator screenOptions={stackNavigationConfig}>
+      {(!config?.enabled || config?.params?.version === "1") && (
+        <Stack.Screen
+          name={ScreenName.DiscoverScreen}
+          component={Discover}
+          options={{
+            headerShown: false,
+          }}
+        />
+      )}
+      <Stack.Screen
+        name={ScreenName.PlatformCatalog}
+        component={Catalog}
+        options={{
+          headerShown: false,
+        }}
+      />
+    </Stack.Navigator>
+  );
+}
+
+const Stack = createNativeStackNavigator<DiscoverNavigatorStackParamList>();

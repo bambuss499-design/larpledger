@@ -1,0 +1,20 @@
+import { ChangeFlowPayload } from "../reducers/walletSync";
+
+export const setFlow = (payload: ChangeFlowPayload) => ({
+  type: "WALLET_SYNC_CHANGE_FLOW",
+  payload,
+});
+
+export const setDrawerVisibility = (payload: boolean) => ({
+  type: "WALLET_SYNC_CHANGE_DRAWER_VISIBILITY",
+  payload,
+});
+
+export const resetWalletSync = () => ({
+  type: "WALLET_SYNC_RESET",
+});
+
+export const setQrCodePinCode = (payload: string | null) => ({
+  type: "WALLET_SYNC_CHANGE_QRCODE_PINCODE",
+  payload,
+});

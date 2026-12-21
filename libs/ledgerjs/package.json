@@ -1,0 +1,19 @@
+{
+  "name": "@ledgerhq/ledger-libs",
+  "private": true,
+  "version": "0.5.0",
+  "scripts": {},
+  "dependencies": {
+    "axios": "catalog:",
+    "invariant": "^2.2.4",
+    "lodash": "catalog:"
+  },
+  "devDependencies": {
+    "@support/jest": "workspace:*",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "@swc/jest": "catalog:",
+    "@swc/core": "catalog:"
+  }
+}

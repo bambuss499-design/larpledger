@@ -1,0 +1,7 @@
+{
+  "extends": "@support/tsconfig/lib-react",
+  "compilerOptions": {
+    "noImplicitAny": false,
+    "noImplicitThis": false
+  }
+}

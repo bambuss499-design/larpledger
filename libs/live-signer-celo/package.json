@@ -1,0 +1,53 @@
+{
+  "name": "@ledgerhq/live-signer-celo",
+  "version": "1.2.19",
+  "private": true,
+  "description": "Ledger Hardware Wallet Celo Application API",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "celo",
+    "NanoS",
+    "Hardware Wallet"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/live-signer-celo",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ledgerhq/coin-celo": "workspace:^",
+    "@ledgerhq/hw-app-celo": "workspace:^",
+    "@ledgerhq/hw-app-eth": "workspace:^",
+    "@ledgerhq/hw-transport": "catalog:"
+  },
+  "scripts": {
+    "lint": "oxlint ./src",
+    "lint:fix": "pnpm lint --fix",
+    "test": "jest",
+    "coverage": "jest --coverage"
+  },
+  "devDependencies": {
+    "@support/jest": "workspace:*",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@ledgerhq/types-live": "workspace:^",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "rimraf": "4.4.1",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "oxlint": "catalog:"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  }
+}

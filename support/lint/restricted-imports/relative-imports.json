@@ -1,0 +1,34 @@
+{
+  "rules": {
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "chalk",
+            "message": "Use styleText from \"node:util\" instead of chalk."
+          },
+          {
+            "name": "glob",
+            "message": "Use fs.promises.glob from \"node:fs\" instead of glob."
+          },
+          {
+            "name": "bignumber.js",
+            "importNames": [
+              "BigNumber"
+            ],
+            "message": "Import the default export: import BigNumber from \"bignumber.js\" (bignumber.js 11 types)."
+          }
+        ],
+        "patterns": [
+          {
+            "group": [
+              "**/../**"
+            ],
+            "message": "Relative imports are restricted. Please use bare imports or path aliases instead."
+          }
+        ]
+      }
+    ]
+  }
+}

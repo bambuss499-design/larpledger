@@ -1,0 +1,7 @@
+{
+  "extends": ["./tsconfig.json", "@support/tsconfig/lib/build"],
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "exclude": ["src/**/*.test.*", "src/**/__test-utils__/**"]
+}

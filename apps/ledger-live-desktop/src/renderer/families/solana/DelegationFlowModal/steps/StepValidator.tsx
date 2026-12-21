@@ -1,0 +1,90 @@
+import {
+  createStakeAccountTransaction,
+  getTransactionValidator,
+} from "@ledgerhq/live-common/families/solana/transactions";
+import { useAccountBridge } from "@ledgerhq/live-common/bridge/useAccountBridge";
+import { Transaction } from "@ledgerhq/live-common/families/solana/types";
+import invariant from "invariant";
+import React from "react";
+import { Trans } from "react-i18next";
+import { TrackScreen } from "@shared/analytics-react";
+import Box from "~/renderer/components/Box";
+import Button from "~/renderer/components/Button";
+import ErrorBanner from "~/renderer/components/ErrorBanner";
+import LedgerValidatorTCLink from "../../shared/components/LedgerValidatorTCLink";
+import ValidatorsField from "../../shared/fields/ValidatorsField";
+import { StepProps } from "../types";
+
+export default function StepValidator({
+  account,
+  parentAccount,
+  onUpdateTransaction,
+  transaction,
+  status,
+  error,
+}: StepProps) {
+  invariant(
+    account?.stakingResources && transaction,
+    "solana account, resources and transaction required",
+  );
+  const bridge = useAccountBridge<Transaction>(account, parentAccount);
+  const updateValidator = ({ address }: { address: string }) => {
+    onUpdateTransaction(_tx => {
+      return bridge.updateTransaction(transaction, createStakeAccountTransaction(address));
+    });
+  };
+  const chosenVoteAccAddr = getTransactionValidator(transaction);
+  return (
+    <Box flow={1}>
+      <TrackScreen
+        category="Delegation Flow"
+        name="Step Starter"
+        flow="stake"
+        action="delegation"
+        currency="sol"
+        type="modal"
+        page="Step Validator"
+      />
+      {error && <ErrorBanner error={error} />}
+      {status.errors.sender && <ErrorBanner error={status.errors.sender} />}
+      {status ? (
+        <ValidatorsField
+          account={account}
+          chosenVoteAccAddr={chosenVoteAccAddr}
+          onChangeValidator={updateValidator}
+        />
+      ) : null}
+    </Box>
+  );
+}
+export function StepValidatorFooter({
+  transitionTo,
+  onClose,
+  status,
+  bridgePending,
+  transaction,
+}: StepProps) {
+  const { errors } = status;
+  const canNext = !bridgePending && !errors.voteAccAddr && !errors.sender;
+  if (!transaction) return null;
+  return (
+    <>
+      <LedgerValidatorTCLink transaction={transaction} />
+
+      <Box horizontal>
+        <Button mr={1} onClick={onClose}>
+          <Trans i18nKey="common.cancel" />
+        </Button>
+        <Button
+          id="delegate-continue-button"
+          disabled={!canNext}
+          isLoading={bridgePending}
+          primary
+          onClick={() => transitionTo("amount")}
+        >
+          <Trans i18nKey="common.continue" />
+        </Button>
+      </Box>
+    </>
+  );
+}

@@ -1,0 +1,70 @@
+import { track } from "@shared/analytics";
+import { useCallback } from "react";
+import { useNavigation } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { BaseNavigatorStackParamList } from "~/components/RootNavigator/types/BaseNavigator";
+import { NavigatorName, ScreenName } from "~/const";
+import { Asset } from "~/types/asset";
+import { useAssetDetailNavigation } from "LLM/features/AssetDetail/hooks/useAssetDetailNavigation";
+
+interface PortfolioSectionActions {
+  onPressShowAll: () => void;
+  onItemPress: (asset: Asset) => void;
+}
+
+type PortfolioSectionVariant = "crypto" | "stablecoin" | "stocks" | "all";
+
+const TRACKING_TYPE_BY_VARIANT: Record<PortfolioSectionVariant, "crypto" | "stable" | "stocks"> = {
+  crypto: "crypto",
+  stablecoin: "stable",
+  stocks: "stocks",
+  all: "crypto",
+};
+
+export function usePortfolioSectionActions(
+  isReadOnly: boolean,
+  variant: PortfolioSectionVariant,
+): PortfolioSectionActions {
+  const navigation = useNavigation<NativeStackNavigationProp<BaseNavigatorStackParamList>>();
+  const { openFromAsset } = useAssetDetailNavigation();
+
+  const onPressShowAll = useCallback(() => {
+    track("button_clicked", {
+      button: "asset_list",
+      type: TRACKING_TYPE_BY_VARIANT[variant],
+      page: "Wallet",
+    });
+    if (!isReadOnly) {
+      navigation.navigate(NavigatorName.Accounts, {
+        screen: ScreenName.Crypto,
+        params: {
+          sourceScreenName: ScreenName.Portfolio,
+          variant,
+        },
+      });
+    } else {
+      navigation.navigate(NavigatorName.Accounts, {
+        screen: ScreenName.Assets,
+      });
+    }
+  }, [navigation, isReadOnly, variant]);
+
+  const onItemPress = useCallback(
+    (asset: Asset) => {
+      track("asset_clicked", {
+        asset: asset.currency.name,
+        page: "Wallet",
+        flow: "asset section",
+        category: TRACKING_TYPE_BY_VARIANT[variant],
+      });
+      openFromAsset({
+        currency: asset.currency,
+        source: "portfolio",
+        marketId: asset.marketId,
+      });
+    },
+    [openFromAsset, variant],
+  );
+
+  return { onPressShowAll, onItemPress };
+}

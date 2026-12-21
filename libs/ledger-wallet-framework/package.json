@@ -1,0 +1,163 @@
+{
+  "name": "@ledgerhq/ledger-wallet-framework",
+  "version": "4.1.0",
+  "description": "Framework for Ledger Wallet",
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "Hardware Wallet"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/ledger-wallet-framework",
+  "publishConfig": {
+    "access": "public"
+  },
+  "typesVersions": {
+    "*": {
+      "lib/*": [
+        "lib/*"
+      ],
+      "lib-es/*": [
+        "lib-es/*"
+      ],
+      "account": [
+        "lib/account/index"
+      ],
+      "currencies": [
+        "lib/currencies/index"
+      ],
+      "serialization": [
+        "lib/serialization/index"
+      ],
+      "errors": [
+        "lib/errors"
+      ],
+      "*": [
+        "lib/*"
+      ]
+    }
+  },
+  "exports": {
+    "./errors": {
+      "@ledgerhq/source": "./src/errors.ts",
+      "require": "./lib/errors.js",
+      "default": "./lib-es/errors.js"
+    },
+    "./lib/*": "./lib/*.js",
+    "./lib-es/*": "./lib-es/*.js",
+    "./account": {
+      "@ledgerhq/source": "./src/account/index.ts",
+      "require": "./lib/account/index.js",
+      "default": "./lib-es/account/index.js"
+    },
+    "./bridge": {
+      "@ledgerhq/source": "./src/bridge/index.ts",
+      "require": "./lib/bridge/index.js",
+      "default": "./lib-es/bridge/index.js"
+    },
+    "./currencies": {
+      "@ledgerhq/source": "./src/currencies/index.ts",
+      "require": "./lib/currencies/index.js",
+      "default": "./lib-es/currencies/index.js"
+    },
+    "./nft/*": {
+      "@ledgerhq/source": "./src/nft/*.ts",
+      "require": "./lib/nft/*.js",
+      "default": "./lib-es/nft/*.js"
+    },
+    "./serialization": {
+      "@ledgerhq/source": "./src/serialization/index.ts",
+      "require": "./lib/serialization/index.js",
+      "default": "./lib-es/serialization/index.js"
+    },
+    "./transaction/*": {
+      "@ledgerhq/source": "./src/transaction/*.ts",
+      "require": "./lib/transaction/*.js",
+      "default": "./lib-es/transaction/*.js"
+    },
+    "./test-helpers/staticTime": "./src/test-helpers/staticTime.ts",
+    "./tracking/*": {
+      "@ledgerhq/source": "./src/tracking/*.ts",
+      "require": "./lib/tracking/*.js",
+      "default": "./lib-es/tracking/*.js"
+    },
+    "./*": {
+      "@ledgerhq/source": "./src/*.ts",
+      "require": "./lib/*.js",
+      "default": "./lib-es/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ledgerhq/coin-module-framework": "catalog:",
+    "@ledgerhq/devices": "catalog:",
+    "@ledgerhq/hw-transport": "catalog:",
+    "@ledgerhq/live-config": "catalog:",
+    "@ledgerhq/live-currency-format": "catalog:",
+    "@ledgerhq/live-env": "catalog:",
+    "@ledgerhq/live-network": "catalog:",
+    "@ledgerhq/logs": "catalog:",
+    "@ledgerhq/types-live": "workspace:^",
+    "axios": "catalog:",
+    "bignumber.js": "^9.1.2",
+    "bip32-path": "^0.4.2",
+    "eip55": "^2.1.0",
+    "expect": "catalog:",
+    "imurmurhash": "^0.1.4",
+    "invariant": "^2.2.2",
+    "lodash": "catalog:",
+    "prando": "^6.0.1",
+    "rxjs": "catalog:",
+    "uuid": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@domain/entity-currency-crypto": "workspace:^",
+    "@ledgerhq/live-dmk-speculos": "workspace:^",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/imurmurhash": "0.1.4",
+    "@types/invariant": "2.2.37",
+    "@types/jest": "catalog:",
+    "@types/lodash": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "typescript": "catalog:",
+    "cross-env": "catalog:",
+    "jest": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "timemachine": "0.3.2"
+  },
+  "files": [
+    "lib",
+    "lib-es",
+    "src",
+    "types",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "clean": "rm -rf lib lib-es",
+    "build": "tsc --project tsconfig.build.json && tsc --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "coverage": "jest --coverage",
+    "prewatch": "pnpm build",
+    "watch": "tsc --watch --project tsconfig.build.json",
+    "watch:es": "tsc --watch --project tsconfig.build.json -m esnext --moduleResolution bundler --outDir lib-es",
+    "typecheck": "tsc --noEmit --customConditions node",
+    "lint": "oxlint ./src",
+    "lint:fix": "pnpm exec oxfmt ./src && oxlint ./src --fix --quiet",
+    "format": "pnpm exec oxfmt ./src",
+    "format:check": "pnpm exec oxfmt ./src --check",
+    "test": "cross-env TZ=America/Paris jest",
+    "test-integ": "jest --config=jest.integ.config.js",
+    "test:debug": "cross-env TZ=America/Paris node --inspect-brk ./node_modules/jest/bin/jest.js --runInBand"
+  }
+}

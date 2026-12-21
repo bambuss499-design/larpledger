@@ -1,0 +1,205 @@
+name: "[Desktop] - Generate Screenshots  - Manual"
+run-name: "@Desktop • Generate Screenshots triggered by ${{ inputs.login }} ${{ inputs.ref && format('on branch {0}', inputs.ref) || format('on PR {0}', inputs.number) }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The branch to generate screenshots for.
+        required: false
+      number:
+        description: The pull request number.
+        required: false
+      login:
+        description: The GitHub username that triggered the workflow
+        required: false
+      commentId:
+        description: comment id to update
+        required: false
+
+concurrency:
+  # See: https://github.com/orgs/community/discussions/35341
+  group: ${{ github.workflow }}-${{ github.event.inputs.ref || github.event.inputs.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  generate-screenshots-linux:
+    permissions:
+      id-token: write
+      # Give the default GITHUB_TOKEN write permission to commit and push the
+      # added or changed files to the repository.
+      contents: write
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+      FORCE_COLOR: 3
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+    runs-on: [ledger-live-linux-8CPU-32RAM]
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ inputs.ref != null }}
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.ref }}
+        with:
+          fetch-depth: 0
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Checkout PR
+        if: ${{ inputs.number != null }}
+        env:
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
+          PR_NUMBER: ${{ inputs.number }}
+        run: gh pr checkout "$PR_NUMBER"
+
+      - name: Setup git user
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-git-user@develop
+
+      - name: Setup the toolchain
+        id: caches
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-develop-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_DEVELOP }}
+          cache-branch-role-arn: ${{ secrets.AWS_CACHE_OIDC_ROLE_ARN_BRANCH }}
+          nx-key: ${{ secrets.NX_KEY }}
+          accountId: ${{ secrets.AWS_ACCOUNT_ID_PROD }}
+          roleName: ${{ secrets.AWS_CACHE_ROLE_NAME }}
+          region: ${{ secrets.AWS_CACHE_REGION }}
+
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/setup-test-desktop@develop
+        id: setup-test-desktop
+        with:
+          skip_ruby: true
+          install_playwright: true
+
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/update-snapshots-desktop@develop
+        id: update-snapshots
+        with:
+          os: ubuntu-22.04
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  report-start:
+    name: Report start
+    runs-on: ubuntu-22.04
+    if: inputs.commentId != ''
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          permission-issues: write
+          permission-actions: read
+      - name: report start
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ inputs.number }}
+          LOGIN: ${{ inputs.login }}
+          COMMENT_ID: ${{ inputs.commentId }}
+        with:
+          github-token: ${{ steps.generate-token.outputs.token }}
+          result-encoding: string
+          retries: 3
+          script: |
+            const {repo: {owner, repo}} = context
+            const issue_number = Number(process.env.ISSUE_NUMBER)
+            const body = `\
+            @${process.env.LOGIN}
+
+            [Generating screenshots: workflow started](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            `
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: process.env.COMMENT_ID,
+              body,
+            });
+
+  report-end:
+    needs: ["generate-screenshots-linux", "report-start"]
+    if: ${{ !cancelled() }}
+    name: Report end
+    runs-on: ubuntu-22.04
+    steps:
+      - name: generate token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.GH_BOT_APP_ID }}
+          private-key: ${{ secrets.GH_BOT_PRIVATE_KEY }}
+          permission-issues: write
+          permission-actions: read
+      - name: report jobs status
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LOGIN: ${{ inputs.login }}
+          COMMENT_ID: ${{ inputs.commentId }}
+        with:
+          github-token: ${{ steps.generate-token.outputs.token }}
+          result-encoding: string
+          retries: 3
+          script: |
+            const fs = require("fs");
+            const {repo: {owner, repo}} = context;
+            const {data: {jobs}} = await github.rest.actions.listJobsForWorkflowRun({
+              owner,
+              repo,
+              run_id: context.runId,
+            });
+
+            const jobsStatusString = jobs
+              .filter(job => job.name.startsWith("generate-screenshots"))
+              .map(job => `${job.conclusion === "success" ? "✅" : "❌"} - [${job.name}](${job.html_url})`)
+              .join("\n")
+
+            const body = `\
+            @${process.env.LOGIN}
+
+            [Generating screenshots: workflow ended](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            **Jobs status:**
+            ${jobsStatusString}
+            `
+
+            const output = {
+              summary: body,
+            };
+
+            fs.writeFileSync("summary.json", JSON.stringify(output), "utf-8");
+
+            if(process.env.COMMENT_ID) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: process.env.COMMENT_ID,
+                body
+              });
+            }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        name: upload summary
+        with:
+          name: summary.json
+          path: ${{ github.workspace }}/summary.json

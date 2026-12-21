@@ -1,0 +1,87 @@
+{
+  "name": "@ledgerhq/coin-modules-monitoring",
+  "version": "2.28.5",
+  "private": true,
+  "description": "Push monitoring metrics to Datadog",
+  "license": "Apache-2.0",
+  "scripts": {
+    "clean": "rimraf lib lib-es",
+    "build": "rslib build && node scripts/postbuild.mjs",
+    "lint": "oxlint ./src -A no-console",
+    "lint:fix": "pnpm lint --fix",
+    "test": "jest",
+    "typecheck": "tsc --project ./tsconfig.json --noEmit --customConditions node",
+    "start": "node lib/cli.js",
+    "start:debug": "node --inspect-brk lib/cli.js"
+  },
+  "dependencies": {
+    "@domain/entity-currency-crypto": "workspace:^",
+    "@features/platform-currencies": "workspace:^",
+    "@ledgerhq/ledger-wallet-framework": "workspace:^",
+    "@ledgerhq/live-common": "workspace:^",
+    "@ledgerhq/live-config": "catalog:",
+    "@ledgerhq/live-network": "catalog:",
+    "@ledgerhq/zcash-utils": "catalog:",
+    "command-line-args": "6.0.2",
+    "rxjs": "catalog:"
+  },
+  "devDependencies": {
+    "@ledgerhq/coin-module-framework": "catalog:",
+    "@ledgerhq/disable-network-setup": "workspace:^",
+    "@ledgerhq/test-quarantine": "workspace:*",
+    "@ledgerhq/types-live": "workspace:^",
+    "@ledgerhq/wallet-framework-test-setup": "workspace:^",
+    "@rslib/core": "catalog:",
+    "@swc/core": "catalog:",
+    "@swc/jest": "catalog:",
+    "@types/command-line-args": "5.2.3",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "axios": "catalog:",
+    "bignumber.js": "9.1.2",
+    "jest": "catalog:",
+    "nock": "14.0.3",
+    "oxlint": "catalog:",
+    "rimraf": "catalog:",
+    "typescript": "catalog:"
+  },
+  "typesVersions": {
+    "*": {
+      "lib/*": [
+        "lib/*"
+      ],
+      "lib-es/*": [
+        "lib-es/*"
+      ],
+      "*": [
+        "lib/*"
+      ]
+    }
+  },
+  "exports": {
+    "./lib/*": "./lib/*.js",
+    "./lib-es/*": "./lib-es/*.js",
+    "./*": {
+      "@ledgerhq/source": "./src/*.ts",
+      "require": "./lib/*.js",
+      "default": "./lib-es/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "keywords": [
+    "Ledger",
+    "LedgerWallet",
+    "monitoring",
+    "metrics",
+    "Datadog"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LedgerHQ/ledger-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LedgerHQ/ledger-live/issues"
+  },
+  "homepage": "https://github.com/LedgerHQ/ledger-live/tree/develop/libs/coin-modules-monitoring"
+}

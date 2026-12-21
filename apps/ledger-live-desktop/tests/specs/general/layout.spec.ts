@@ -1,0 +1,79 @@
+import test from "../../fixtures/common";
+import { expect } from "@playwright/test";
+import { Layout } from "../../component/layout.component";
+import { SettingsPage } from "../../page/settings.page";
+import { DiscoverPage } from "../../page/discover.page";
+import path from "path";
+
+test.use({
+  userdata: "1AccountBTC1AccountETH",
+  env: { ENABLE_MSW: "true" },
+  featureFlags: {
+    noah: { enabled: false },
+    ptxPerpsLiveApp: { enabled: false },
+  },
+  simulateCamera: path.join(
+    __dirname,
+    "../../userdata/",
+    "qrcode-19qAJ5F2eH7CRPFfj5c94x22zFcXpa8rZ77.y4m",
+  ),
+});
+
+test("Layout @smoke", async ({ page }) => {
+  const layout = new Layout(page);
+  const settingsPage = new SettingsPage(page);
+  const discoverPage = new DiscoverPage(page);
+
+  await test.step("go to accounts", async () => {
+    await layout.goToAccounts();
+    await page.waitForLoadState("networkidle");
+    // Wait for accounts list to render (React 19 concurrent rendering may defer the paint)
+    await page
+      .locator('[data-testid^="crypto-account-row-"]')
+      .first()
+      .waitFor({ state: "visible" });
+    await expect.soft(page).toHaveScreenshot("accounts.png");
+  });
+
+  await test.step("go to discover", async () => {
+    await layout.goToDiscover();
+    await expect(page).toHaveURL(/.*\/platform.*/);
+    await page.waitForLoadState("domcontentloaded");
+    // Wait for the Discover page content to render (works for both v1 and v2 Catalog)
+    await discoverPage.waitForDiscoverVisible();
+    await expect.soft(page).toHaveScreenshot("discover.png", {
+      mask: [page.getByTestId("live-icon-container")],
+    });
+  });
+
+  await test.step("go to experimental features", async () => {
+    await layout.goToSettings();
+    await settingsPage.experimentalTab.click();
+    await settingsPage.enableDevMode();
+    await layout.goToPortfolio();
+    await layout.goToExperimentalFeatures();
+    await expect.soft(page).toHaveScreenshot("experimental-features.png");
+  });
+
+  await test.step("can toggle discreet mode", async () => {
+    await layout.goToPortfolio(); // FIXME: remove this line when LL-8899 is fixed
+    await page.getByTestId("portfolio-container").waitFor({ state: "visible" });
+    await layout.toggleDiscreetMode();
+    await expect.soft(page).toHaveScreenshot("discreet-mode.png", {
+      mask: [page.locator("canvas")],
+    });
+  });
+
+  await test.step("can collapse the main sidebar", async () => {
+    await layout.closeSideBar();
+    await expect.soft(page).toHaveScreenshot("collapse-sidebar.png", {
+      mask: [page.locator("canvas")],
+    });
+  });
+
+  await test.step("can display the help section", async () => {
+    await layout.openHelp();
+    await expect(page).toHaveURL(/\/settings\/help/);
+    await expect.soft(page).toHaveScreenshot("help-drawer.png");
+  });
+});

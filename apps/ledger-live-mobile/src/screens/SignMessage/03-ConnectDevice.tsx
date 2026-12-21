@@ -1,0 +1,83 @@
+import { TrackScreen } from "@shared/analytics-react";
+import invariant from "invariant";
+import React, { useMemo } from "react";
+import { StyleSheet } from "react-native";
+import SafeAreaView from "~/components/SafeAreaView";
+import { getMainAccount } from "@ledgerhq/live-common/account/helpers";
+import DeviceAction from "~/components/DeviceAction";
+import { ScreenName } from "~/const";
+import { SignMessageNavigatorStackParamList } from "~/components/RootNavigator/types/SignMessageNavigator";
+import {
+  StackNavigatorNavigation,
+  StackNavigatorProps,
+} from "~/components/RootNavigator/types/helpers";
+import { useSignMessageDeviceAction } from "~/hooks/deviceActions";
+import { dependenciesToAppRequests } from "@ledgerhq/live-common/hw/actions/app";
+import { BaseNavigatorStackParamList } from "~/components/RootNavigator/types/BaseNavigator";
+import { useAccountScreen } from "LLM/hooks/useAccountScreen";
+
+export default function ConnectDevice({
+  route,
+  navigation,
+}: StackNavigatorProps<SignMessageNavigatorStackParamList, ScreenName.SignConnectDevice>) {
+  const action = useSignMessageDeviceAction();
+  const { account, parentAccount } = useAccountScreen(route);
+  invariant(account, "account is required");
+  const mainAccount = getMainAccount(account, parentAccount);
+
+  const onResult:
+    | ((_: {
+        signature: string | null | undefined;
+        error: Error | null | undefined;
+      }) => void | Promise<void>)
+    | undefined = result => {
+    if (result.error) {
+      navigation.navigate(ScreenName.SignValidationError, {
+        ...route.params,
+        error: result.error,
+      });
+    } else if (result.signature) {
+      route.params.onConfirmationHandler?.(result.signature);
+
+      navigation.getParent<StackNavigatorNavigation<BaseNavigatorStackParamList>>().pop();
+    }
+  };
+
+  const request = useMemo(() => {
+    const appRequests = dependenciesToAppRequests(route.params.dependencies);
+    return {
+      account: mainAccount,
+      appName: route.params.appName,
+      message: route.params.message,
+      dependencies: appRequests,
+    };
+  }, [mainAccount, route.params.appName, route.params.dependencies, route.params.message]);
+
+  return useMemo(
+    () => (
+      <SafeAreaView style={styles.root}>
+        <TrackScreen category={"SignMessage"} name="ConnectDevice" />
+        <DeviceAction
+          action={action}
+          request={request}
+          device={route.params.device}
+          onSelectDeviceLink={() => {
+            navigation.navigate(ScreenName.SignSelectDevice, {
+              ...route.params,
+              forceSelectDevice: true,
+            });
+          }}
+          onResult={onResult}
+        />
+      </SafeAreaView>
+    ), // prevent rerendering caused by optimistic update (i.e. exclude account related deps)
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [route.params.message],
+  );
+}
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    padding: 16,
+  },
+});

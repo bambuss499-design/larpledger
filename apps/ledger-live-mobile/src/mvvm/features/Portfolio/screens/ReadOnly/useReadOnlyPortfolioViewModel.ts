@@ -1,0 +1,50 @@
+import { useCallback, useContext } from "react";
+import { useFocusEffect } from "@react-navigation/native";
+import { useAdjustedSafeAreaInsets } from "LLM/hooks/useNavigationBarHeights";
+
+import { useRefreshAccountsOrderingWhenIdle } from "~/actions/general";
+import usePortfolioAnalyticsOptInPrompt from "~/hooks/analyticsOptInPrompt/usePortfolioAnalyticsOptInPrompt";
+import { AnalyticsContext } from "~/analytics/AnalyticsContext";
+import { useLNUpsellBannerState } from "LLM/features/LNUpsell";
+
+interface UseReadOnlyPortfolioViewModelResult {
+  safeAreaTop: number;
+  isLNUpsellBannerShown: boolean;
+  source: string | undefined;
+  onBackFromUpdate: () => void;
+}
+
+const useReadOnlyPortfolioViewModel = (navigation: {
+  goBack: () => void;
+  navigate: (name: string, params?: object) => void;
+}): UseReadOnlyPortfolioViewModelResult => {
+  const { top: safeAreaTop } = useAdjustedSafeAreaInsets();
+  const isLNUpsellBannerShown = useLNUpsellBannerState("wallet").isShown;
+
+  usePortfolioAnalyticsOptInPrompt();
+
+  const refreshAccountsOrdering = useRefreshAccountsOrderingWhenIdle();
+  useFocusEffect(refreshAccountsOrdering);
+
+  const onBackFromUpdate = useCallback(() => {
+    navigation.goBack();
+  }, [navigation]);
+
+  const { source, setSource, setScreen } = useContext(AnalyticsContext);
+
+  const focusEffect = useCallback(() => {
+    setScreen?.("Wallet");
+    return () => setSource("Wallet");
+  }, [setSource, setScreen]);
+
+  useFocusEffect(focusEffect);
+
+  return {
+    safeAreaTop,
+    isLNUpsellBannerShown,
+    source,
+    onBackFromUpdate,
+  };
+};
+
+export default useReadOnlyPortfolioViewModel;

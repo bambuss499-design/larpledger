@@ -1,0 +1,44 @@
+name: "[Coin] - Monitoring - Manual"
+run-name: Monitor coins by @${{ github.actor }} ${{ inputs.currencies && format('currencies={0}',inputs.currencies) || '' }}
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      account_types:
+        description: Account types to monitor, separated with commas (,), or "pristine,average,big" (default)
+        required: false
+        default: "pristine,average,big"
+      currencies:
+        description: Currencies to monitor, separated with commas (,), or "all" (default)
+        required: false
+        default: "all"
+      isolated:
+        description: Run each currency/account combination in isolated processes, true or false (default)
+        required: false
+        default: false
+
+jobs:
+  run-monitoring:
+    runs-on: ledger-wallet-4cpu-aws-public-cached
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup the toolchain
+        uses: LedgerHQ/ledger-live/tools/actions/composites/setup-caches@develop
+        with:
+          use-mise: true
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: JFrog npm auth
+        uses: LedgerHQ/ledger-live/tools/actions/composites/jfrog-npm-auth@develop
+        with:
+          registry: ${{ vars.ARTIFACTORY_URL }}
+      - uses: LedgerHQ/ledger-live/tools/actions/composites/monitor@develop
+        id: monitoring
+        timeout-minutes: 120
+        with:
+          MONITOR_FILTER_CURRENCIES: ${{ inputs.currencies }}
+          MONITOR_FILTER_ACCOUNT_TYPES: ${{ inputs.account_types }}
+          MONITOR_FILTER_ISOLATED: ${{ inputs.isolated }}

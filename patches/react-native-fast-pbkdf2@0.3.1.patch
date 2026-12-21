@@ -1,0 +1,51 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index a022b38c398d5e64bb77df6c6fc1c2f73932f019..6b1a9059c997faf8ddfd59497f3a1b60a6f08b53 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -2,7 +2,9 @@ buildscript {
+     if (project == rootProject) {
+         repositories {
+             google()
+-            jcenter()
++            // LIVE-38232: jcenter() is removed in Gradle 9. Upstream https://github.com/ex3ndr/react-native-fast-pbkdf2 is unmaintained (0.3.1).
++            // Remove this change when an upstream release drops jcenter() or the library is replaced.
++            mavenCentral()
+         }
+
+         dependencies {
+@@ -18,11 +20,11 @@ def safeExtGet(prop, fallback) {
+ }
+
+ android {
+-    compileSdkVersion safeExtGet('Pbkdf2_compileSdkVersion', 29)
++    compileSdkVersion safeExtGet('Pbkdf2_compileSdkVersion', 35)
+     buildToolsVersion safeExtGet('Pbkdf2_buildToolsVersion', '29.0.2')
+     defaultConfig {
+         minSdkVersion safeExtGet('Pbkdf2_minSdkVersion', 16)
+-        targetSdkVersion safeExtGet('Pbkdf2_targetSdkVersion', 29)
++        targetSdkVersion safeExtGet('Pbkdf2_targetSdkVersion', 35)
+         versionCode 1
+         versionName "1.0"
+
+@@ -37,8 +39,8 @@ android {
+         disable 'GradleCompatible'
+     }
+     compileOptions {
+-        sourceCompatibility JavaVersion.VERSION_1_8
+-        targetCompatibility JavaVersion.VERSION_1_8
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
+     }
+ }
+
+@@ -49,7 +51,9 @@ repositories {
+         url("$rootDir/../node_modules/react-native/android")
+     }
+     google()
+-    jcenter()
++    // LIVE-38232: jcenter() is removed in Gradle 9. Upstream https://github.com/ex3ndr/react-native-fast-pbkdf2 is unmaintained (0.3.1).
++    // Remove this change when an upstream release drops jcenter() or the library is replaced.
++    mavenCentral()
+ }
+
+ dependencies {

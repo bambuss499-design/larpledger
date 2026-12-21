@@ -1,0 +1,208 @@
+{
+  "name": "live-mobile",
+  "targets": {
+    "lint": {
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "env": "CI_OS"
+        },
+        { "externalDependencies": [] }
+      ]
+    },
+    "lint:ci": {
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "env": "CI_OS"
+        },
+        { "externalDependencies": [] }
+      ]
+    },
+    "lint:i18n": {
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "env": "CI_OS"
+        }
+      ]
+    },
+    "e2e:build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build", "build"],
+      "cache": true,
+      "outputs": [
+        "{projectRoot}/ios/build/Build/Products/**",
+        "{projectRoot}/ios/build/e2e/Build/Products/**",
+        "{projectRoot}/ios/build/e2e-prerelease/Build/Products/**",
+        "{projectRoot}/android/app/build/outputs/apk/**"
+      ],
+      "inputs": [
+        "default",
+        "^default",
+        "mobileEnv",
+        "sharedEnv",
+        {
+          "env": "RUNNER_OS"
+        },
+        {
+          "env": "E2E_ANDROID_ABI"
+        },
+        {
+          "env": "SKIP_JS_BUNDLING"
+        }
+      ],
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "pnpm e2e:build"
+      },
+      "configurations": {
+        "android": {
+          "cwd": "{projectRoot}/android",
+          "env": { "ENVFILE": ".env.e2e" },
+          "command": "./gradlew app:assembleE2e -PreactNativeArchitectures=${E2E_ANDROID_ABI:-$(uname -m | sed s/^arm64$/arm64-v8a/)}"
+        },
+        "android-prerelease": {
+          "cwd": "{projectRoot}/android",
+          "env": { "ENVFILE": ".env.e2e.prerelease" },
+          "command": "./gradlew app:assembleE2ePreRelease -PreactNativeArchitectures=${E2E_ANDROID_ABI:-$(uname -m | sed s/^arm64$/arm64-v8a/)}"
+        },
+        "android-debug": {
+          "cwd": "{projectRoot}/android",
+          "env": { "ENVFILE": ".env.e2e" },
+          "command": "./gradlew app:assembleDebug -PreactNativeArchitectures=${E2E_ANDROID_ABI:-$(uname -m | sed s/^arm64$/arm64-v8a/)}"
+        },
+        "ios": {
+          "env": { "ENVFILE": ".env.e2e" },
+          "command": "xcodebuild ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -workspace ios/ledgerlivemobile.xcworkspace -scheme ledgerlivemobile -configuration Release -sdk iphonesimulator -derivedDataPath ios/build/e2e"
+        },
+        "ios-prerelease": {
+          "env": { "ENVFILE": ".env.e2e.prerelease" },
+          "command": "xcodebuild ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -workspace ios/ledgerlivemobile.xcworkspace -scheme ledgerlivemobile -configuration Release -sdk iphonesimulator -derivedDataPath ios/build/e2e-prerelease"
+        },
+        "ios-debug": {
+          "env": { "ENVFILE": ".env.e2e" },
+          "command": "xcodebuild ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -workspace ios/ledgerlivemobile.xcworkspace -scheme ledgerlivemobile -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build/e2e"
+        }
+      }
+    },
+    "e2e:bundle": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "cache": true,
+      "outputs": ["{projectRoot}/main.jsbundle"],
+      "inputs": [
+        "default",
+        "{projectRoot}/.env.e2e",
+        "{projectRoot}/.env.e2e.prerelease",
+        "!{projectRoot}/ios/**",
+        "!{projectRoot}/android/**",
+        "!{projectRoot}/fastlane/**",
+        "!{projectRoot}/docs/**",
+        "!{projectRoot}/**/*.md",
+        "!{projectRoot}/**/__tests__/**",
+        "!{projectRoot}/**/__integrations__/**",
+        "!{projectRoot}/**/*.test.{ts,tsx,js}",
+        "^default",
+        "sharedEnv",
+        {
+          "env": "DETOX"
+        },
+        {
+          "env": "ENVFILE"
+        },
+        {
+          "env": "NODE_ENV"
+        }
+      ],
+      "options": {
+        "cwd": "{projectRoot}"
+      },
+      "configurations": {
+        "ios": {
+          "command": "DETOX=${DETOX:-1} pnpm bundle:ios --dev false --minify false"
+        },
+        "android": {
+          "command": "DETOX=${DETOX:-1} pnpm bundle:android --dev false --minify false"
+        }
+      }
+    },
+    "rsdoctor": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "cache": true,
+      "outputs": ["{workspaceRoot}/rsdoctor/mobile/**"],
+      "inputs": [
+        "default",
+        "!{projectRoot}/ios/**",
+        "!{projectRoot}/android/**",
+        "!{projectRoot}/fastlane/**",
+        "!{projectRoot}/docs/**",
+        "!{projectRoot}/**/*.md",
+        "!{projectRoot}/**/__tests__/**",
+        "!{projectRoot}/**/__integrations__/**",
+        "!{projectRoot}/**/*.test.{ts,tsx,js}",
+        "^default",
+        "sharedEnv",
+        { "env": "ENVFILE" },
+        { "env": "DETOX" },
+        { "env": "MSW_ENABLED" },
+        { "env": "CI" }
+      ],
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "pnpm exec react-native bundle --platform ios --entry-file index.js --dev false --bundle-output main.jsbundle",
+        "env": {
+          "NODE_OPTIONS": "--max-old-space-size=8192",
+          "RSDOCTOR": "1"
+        }
+      }
+    },
+    "build": {
+      "executor": "nx:noop"
+    },
+    "build-lib-deps": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "android:apk": {
+      "outputs": [
+        "{projectRoot}/android/app/build/generated/**",
+        "{projectRoot}/android/app/build/intermediates/**"
+      ],
+      "inputs": [
+        "default",
+        "^default",
+        "mobileEnv",
+        "sharedEnv"
+      ]
+    },
+    "ios:ci:adhoc": {
+      "outputs": [
+        "{projectRoot}/ios/build/**"
+      ],
+      "inputs": [
+        "default",
+        "^default",
+        "mobileEnv",
+        "sharedEnv"
+      ]
+    },
+    "ios:local:ipa": {
+      "outputs": [
+        "{projectRoot}/ios/build/**"
+      ],
+      "inputs": [
+        "default",
+        "^default",
+        "mobileEnv",
+        "sharedEnv"
+      ]
+    }
+  }
+}

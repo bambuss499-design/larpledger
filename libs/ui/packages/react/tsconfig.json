@@ -1,0 +1,15 @@
+{
+  "extends": "@support/tsconfig/lib-react",
+  "compilerOptions": {
+    "composite": true,
+    "lib": ["es2019", "dom"],
+    "types": [],
+    "paths": {
+      "*": ["./*"]
+    },
+    "preserveSymlinks": true,
+    "moduleResolution": "bundler",
+    "module": "ESNext"
+  },
+  "include": ["src/**/*", "types.d.ts"]
+}

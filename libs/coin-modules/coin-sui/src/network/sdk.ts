@@ -1,0 +1,1966 @@
+import type {
+  AssetInfo,
+  Block,
+  BlockInfo,
+  BlockOperation,
+  BlockTransaction,
+  Operation as Op,
+  Page,
+  Stake,
+  StakeState,
+} from "@ledgerhq/coin-module-framework/api/index";
+import { encodeOperationId } from "@ledgerhq/ledger-wallet-framework/operation";
+import { makeLRUCache, type CacheRes } from "@ledgerhq/live-network/cache";
+import type { Operation, OperationType } from "@ledgerhq/types-live";
+import { getInputObjects } from "@mysten/ledger-signer";
+import type { ClientWithCoreApi } from "@mysten/sui/client";
+import type { SuiGrpcClient } from "@mysten/sui/grpc";
+import { coinWithBalance, Transaction } from "@mysten/sui/transactions";
+import { EVENTS_PAGE_SIZE } from "./graphql/constants";
+import { makeSuiClientFromGraphQL } from "./graphql/sui-client-adapter";
+import { SUI_SYSTEM_STATE_OBJECT_ID } from "@mysten/sui/utils";
+import BigNumber from "bignumber.js";
+import type { SuiCoinConfig, SuiResolvedContext, SuiTransport } from "../config";
+import {
+  getCacheTtlMs,
+  getConcurrency,
+  getFetchTuning,
+  getGraphqlUrl,
+  getGrpcUrl,
+  getHistoryTuning,
+  LIST_OPERATIONS_PAGE_SIZE,
+} from "../tuning";
+import { BLOCK_HEIGHT, ONE_SUI } from "../constants";
+import type {
+  CoreTransaction,
+  CreateExtrinsicArg,
+  DelegatedStake,
+  Resolution,
+  StakeObject,
+  SuiStakingExtra,
+  SuiValidator,
+  Transaction as TransactionType,
+} from "../types";
+import { ensureAddressFormat, toShortStructTag, normalizeSuiAddressForComparison } from "../utils";
+import { mapDryRunError } from "../logic/mapDryRunError";
+import {
+  type AsyncGraphQLApiFunction,
+  executeTransactionGraphQL,
+  getAllBalancesCachedGraphQL,
+  getBlockGraphQL,
+  getBlockInfoFieldsGraphQL,
+  getCheckpointDigestsGraphQL,
+  getCheckpointGraphQL,
+  getLastBlockGraphQL,
+  getDelegatedStakesGraphQL,
+  getStakingEventsByDigestGraphQL,
+  getTransactionsByAddressGraphQL,
+  getTransactionsPageGraphQL,
+  getValidatorsGraphQL,
+  resolveCheckpointSequenceForDigestGraphQL,
+  simulateTransactionGraphQL,
+  withGraphQLApi,
+} from "./sdk.graphql";
+import {
+  type AsyncGrpcApiFunction,
+  getAllBalancesGrpc,
+  getBlockGrpc,
+  getCheckpointGrpc,
+  executeTransactionGrpc,
+  getDelegatedStakesGrpc,
+  fetchCheckpointDigestsGrpc,
+  grpcPageMayHaveMore,
+  listHistoryByAddressGrpc,
+  listTransactionsByAddressGrpc,
+  resolveCheckpointForDigestGrpc,
+  simulateTransactionGrpc,
+  getLastBlockGrpc,
+  getStakingEventsByDigestGrpc,
+  getValidatorsGrpc,
+  isNotFoundError,
+  withGrpcApi,
+  withoutBuildSimulation,
+} from "./sdk.grpc";
+import { rethrowHistoryPruned } from "./historyPruned";
+import type {
+  MinimalCheckpoint,
+  SuiBalanceChange,
+  SuiCheckpoint,
+  SuiCoinBalance,
+  SuiExecuteTransactionParams,
+  SuiProgrammableTransaction,
+  SuiPureInput,
+  SuiTransactionData,
+  SuiTransactionKind,
+  SuiTransactionResponse,
+} from "./types";
+
+/**
+ * Single source of truth consulted by every `withTransport` dispatcher. Selects which
+ * endpoint the read paths (balances, stakes, last block, checkpoint, operations,
+ * validators) and write paths (transaction construction, fee dry-run, broadcast) use.
+ *
+ * Defaults to `grpc` when unset. The one caller that steps outside the dispatcher is the digest-id
+ * lookup in `getBlockInfo`/`getBlock`, and only on GraphQL, whose `checkpoint(...)` takes sequence
+ * numbers alone. Device signing goes through {@link withCoreApi}, so it follows the flag like
+ * everything else.
+ */
+export function getTransport(config: SuiCoinConfig): SuiTransport {
+  return config.features?.transport ?? "grpc";
+}
+
+export function isGraphQLEnabled(config: SuiCoinConfig): boolean {
+  return getTransport(config) === "graphql";
+}
+
+export const DEFAULT_COIN_TYPE = "0x2::sui::SUI";
+
+const STAKING_REQUEST_EVENT = "0x3::validator::StakingRequestEvent";
+const UNSTAKING_REQUEST_EVENT = "0x3::validator::UnstakingRequestEvent";
+
+export function withTransport<T>(
+  context: SuiResolvedContext,
+  impls: {
+    graphql: AsyncGraphQLApiFunction<T>;
+    grpc: AsyncGrpcApiFunction<T>;
+  },
+): Promise<T> {
+  return getTransport(context.config) === "graphql"
+    ? withGraphQLApi(context, impls.graphql)
+    : withGrpcApi(context, impls.grpc);
+}
+
+/**
+ * Dispatches to the selected transport and hands the callback a `ClientWithCoreApi` — the SDK's
+ * transport-agnostic client surface. The gRPC client implements it directly; GraphQL goes through
+ * the adapter. For callers that need a client rather than a wire protocol, this keeps them
+ * free of any single transport so each one can be retired independently.
+ */
+export function withCoreApi<T>(
+  context: SuiResolvedContext,
+  execute: (client: ClientWithCoreApi) => Promise<T>,
+): Promise<T> {
+  return withTransport(context, {
+    graphql: api => execute(makeSuiClientFromGraphQL(api, adapterTuning(context))),
+    grpc: execute,
+  });
+}
+
+/** What the GraphQL client adapter needs from the call: the logger and its fan-out width. */
+const adapterTuning = ({ config, logger }: SuiResolvedContext) => ({
+  logger,
+  concurrency: getConcurrency(config),
+});
+
+/** The endpoint the selected transport talks to. */
+const selectedEndpoint = (config: SuiCoinConfig): string =>
+  getTransport(config) === "graphql" ? getGraphqlUrl(config) : getGrpcUrl(config);
+
+type BalancesCache = CacheRes<[SuiResolvedContext, string], SuiCoinBalance[]>;
+
+const createBalancesCache = (ttl: number): BalancesCache =>
+  makeLRUCache(
+    (context: SuiResolvedContext, owner: string): Promise<SuiCoinBalance[]> =>
+      withTransport(context, {
+        graphql: api => getAllBalancesCachedGraphQL(api, owner, context.logger),
+        grpc: api => getAllBalancesGrpc(api, owner),
+      }),
+    // The key holds the selected endpoint and the transport, so two nodes, or a transport flipped
+    // mid-rollout, never share an entry.
+    (context: SuiResolvedContext, owner: string) =>
+      `${getTransport(context.config)}|${selectedEndpoint(context.config)}|${owner}`,
+    { max: 100, ttl },
+  );
+
+// One cache per TTL, so currencies with different TTLs do not evict each other's entries. The
+// oldest TTL's cache goes once a remote config change brings more than this many.
+const MAX_BALANCES_CACHES = 4;
+const balancesCaches = new Map<number, BalancesCache>();
+
+const balancesCacheFor = (config: SuiCoinConfig): BalancesCache => {
+  const ttl = getCacheTtlMs(config);
+  let cache = balancesCaches.get(ttl);
+  if (!cache) {
+    cache = createBalancesCache(ttl);
+    balancesCaches.set(ttl, cache);
+    if (balancesCaches.size > MAX_BALANCES_CACHES) {
+      const [oldest] = balancesCaches.keys();
+      balancesCaches.delete(oldest);
+    }
+  }
+  return cache;
+};
+
+/**
+ * Cached `ListBalances` / `Address.balances`. Post-SIP-58 surfaces `fundsInAddressBalance`; the
+ * GraphQL path paginates `BalanceConnection` into the same {@link SuiCoinBalance} shape. Entries
+ * live for `node.cacheTtlMs`.
+ */
+export const getAllBalancesCached = Object.assign(
+  // `.then` turns a synchronous throw, such as an invalid TTL, into a rejection.
+  (context: SuiResolvedContext, owner: string): Promise<SuiCoinBalance[]> =>
+    Promise.resolve().then(() => balancesCacheFor(context.config)(context, owner)),
+  {
+    force: (context: SuiResolvedContext, owner: string): Promise<SuiCoinBalance[]> =>
+      Promise.resolve().then(() => balancesCacheFor(context.config).force(context, owner)),
+    reset: (): void => balancesCaches.clear(),
+  },
+);
+
+function hasMoveCallWithFunction(
+  functionName: string,
+  block?: SuiTransactionKind,
+): block is SuiProgrammableTransaction {
+  return (
+    block?.kind === "ProgrammableTransaction" &&
+    block.transactions.some(item => "MoveCall" in item && item.MoveCall.function === functionName)
+  );
+}
+
+function isStaking(block?: SuiTransactionKind): block is SuiProgrammableTransaction {
+  return hasMoveCallWithFunction("request_add_stake", block);
+}
+
+function isUnstaking(block?: SuiTransactionKind): block is SuiProgrammableTransaction {
+  return hasMoveCallWithFunction("request_withdraw_stake", block);
+}
+
+/**
+ * SIP-58 settlement transactions are system-generated transactions that update
+ * accumulator state at checkpoint boundaries.  They can be identified by a
+ * mutable reference to the root accumulator object `0xacc` in their inputs.
+ *
+ * The node returns object ids in canonical 32-byte padded form (`0x0000…0acc` — e.g.
+ * mainnet settlement tx `8th3QUBRS4kXxNrXXgVb8oH85NFEprXk3DXqGQjv7YiN`), so
+ * inputs are normalized to the short form before comparing.
+ *
+ * These are internal bookkeeping transactions and should be excluded from the
+ * user-facing operations history.
+ */
+const ACCUMULATOR_ROOT_OBJECT_ID = "0xacc";
+
+export function isSettlementTransaction(tx: SuiTransactionResponse): boolean {
+  const block = tx.transaction.data.transaction;
+  if (block.kind !== "ProgrammableTransaction") return false;
+
+  return block.inputs.some(
+    input =>
+      input.type === "object" &&
+      input.objectType === "sharedObject" &&
+      input.mutable === true &&
+      toShortStructTag(input.objectId) === ACCUMULATOR_ROOT_OBJECT_ID,
+  );
+}
+
+/**
+ * gRPC counterpart of the GraphQL arm's `isFinalizedTxNode`.
+ *
+ * `ListTransactions` is meant to return executed transactions only, but the mapper leaves
+ * `timestampMs` unset when the proto omits it, and such a record becomes an operation dated 1970 —
+ * sorted to the bottom of the account's history and unusable as a pagination cursor, which reads as
+ * the end of history. The GraphQL arm drops the equivalent records rather than mapping them.
+ */
+const isFinalizedGrpcTx = (tx: SuiTransactionResponse): boolean => tx.timestampMs !== null;
+
+/**
+ * Accumulator events report `ty` as `0x2::balance::Balance<INNER>`, while
+ * `SuiBalanceChange.coinType` uses the bare `INNER` form. Normalise to the inner
+ * coin type so the two can be compared and merged.
+ */
+function stripBalanceWrapper(ty: string): string {
+  const m = ty.match(/^0x2::balance::Balance<(.+)>$/);
+  return m ? m[1] : ty;
+}
+
+/**
+ * SIP-58: Merge accumulator events from `effects.accumulatorEvents` into the
+ * standard `balanceChanges` array so that deposits to address balances (which
+ * may not appear in coin-object-level balance changes) are visible in the
+ * operations history.
+ *
+ * For each accumulator event we check whether `balanceChanges` already has an
+ * entry for the same (address, coinType) pair.  If it does, the node already
+ * accounted for the accumulator; otherwise we synthesise a new balance change.
+ */
+export function getUnifiedBalanceChanges(tx: SuiTransactionResponse): SuiBalanceChange[] {
+  const base = tx.balanceChanges;
+  const accEvents = tx.effects.accumulatorEvents;
+  if (accEvents.length === 0) return base;
+
+  const extra: SuiBalanceChange[] = [];
+
+  for (const evt of accEvents) {
+    const coinType = stripBalanceWrapper(toShortStructTag(evt.ty));
+    const amount = evt.operation === "merge" ? evt.value.integer : `-${evt.value.integer}`;
+    const alreadyCovered = base.some(bc => bc.coinType === coinType && bc.address === evt.address);
+
+    if (!alreadyCovered) {
+      extra.push({ address: evt.address, coinType, amount });
+    }
+  }
+
+  return extra.length > 0 ? [...base, ...extra] : base;
+}
+
+export type AccountBalance = {
+  coinType: string;
+  blockHeight: number;
+  balance: BigNumber;
+  /**
+   * SIP-58 address balance portion (if any).
+   * When non-zero, part of `balance` is held directly at the address level
+   * rather than in coin objects. The node aggregates both sources into `totalBalance`;
+   * this field surfaces the split for coin selection.
+   */
+  fundsInAddressBalance: BigNumber;
+};
+
+/**
+ * Get account balance (native and tokens).
+ *
+ * Post SIP-58 the node aggregates traditional coin-object balances **and**
+ * address-level balances into `totalBalance`. The optional `fundsInAddressBalance` field indicates
+ * how much of that total comes from the address balance (used by
+ * coin-selection logic in transaction building).
+ *
+ * Reads past the cache: sync adds the uncached delegated stakes to this balance, so a cached
+ * read from before a stake or withdrawal would count the moved SUI twice or not at all.
+ */
+export const getAccountBalances = async (
+  context: SuiResolvedContext,
+  addr: string,
+): Promise<AccountBalance[]> => {
+  const balances = await getAllBalancesCached.force(context, addr);
+  return balances.map(({ coinType, totalBalance, fundsInAddressBalance }) => ({
+    coinType,
+    blockHeight: BLOCK_HEIGHT * 2,
+    balance: BigNumber(totalBalance),
+    fundsInAddressBalance: BigNumber(fundsInAddressBalance ?? "0"),
+  }));
+};
+
+/**
+ * Returns true if account is the signer
+ */
+export function isSender(addr: string, transaction?: SuiTransactionData): boolean {
+  return transaction?.sender === ensureAddressFormat(addr);
+}
+
+/**
+ * Map transaction to an Operation Type
+ */
+export function getOperationType(
+  addr: string,
+  { transaction }: SuiTransactionResponse,
+): OperationType {
+  if (!isSender(addr, transaction.data)) {
+    return "IN";
+  }
+  if (isStaking(transaction.data.transaction)) {
+    return "DELEGATE";
+  }
+  if (isUnstaking(transaction.data.transaction)) {
+    return "UNDELEGATE";
+  }
+  return "OUT";
+}
+
+/**
+ * Extract senders from transaction
+ */
+export const getOperationSenders = (transaction?: SuiTransactionData): string[] => {
+  return transaction?.sender ? [transaction?.sender] : [];
+};
+
+/**
+ * Extract recipients from transaction
+ */
+export const getOperationRecipients = (transaction?: SuiTransactionData): string[] => {
+  if (!transaction) return [];
+
+  if (transaction.transaction.kind === "ProgrammableTransaction") {
+    const recipients: string[] = [];
+    const addressInputs = transaction.transaction.inputs.filter(
+      (input): input is SuiPureInput => input.type === "pure" && input.valueType === "address",
+    );
+    addressInputs.forEach(input => recipients.push(String(input.value)));
+    if (isStaking(transaction.transaction) && addressInputs[0]) {
+      recipients.push(String(addressInputs[0].value));
+    }
+    if (isUnstaking(transaction.transaction)) {
+      return [];
+    }
+    return recipients;
+  }
+  return [];
+};
+
+/**
+ * Extract value from transaction
+ */
+export const getOperationAmount = (
+  address: string,
+  transaction: SuiTransactionResponse,
+  coinType: string,
+): BigNumber => {
+  const normalizedAddress = normalizeSuiAddressForComparison(address);
+  const changes = getUnifiedBalanceChanges(transaction);
+  let amount = new BigNumber(0);
+  if (changes.length === 0) return amount;
+  if (
+    isStaking(transaction.transaction.data.transaction) ||
+    isUnstaking(transaction.transaction.data.transaction)
+  ) {
+    const balanceChange = changes[0];
+    return amount.minus(balanceChange?.amount || 0);
+  }
+
+  for (const balanceChange of changes) {
+    if (normalizeSuiAddressForComparison(balanceChange.address) === normalizedAddress) {
+      if (balanceChange.amount[0] === "-") {
+        amount = balanceChange.coinType === coinType ? amount.minus(balanceChange.amount) : amount;
+      } else {
+        amount = balanceChange.coinType === coinType ? amount.plus(balanceChange.amount) : amount;
+      }
+    }
+  }
+  return amount;
+};
+
+/**
+ * Extract fee from transaction
+ */
+export const getOperationFee = (transaction: SuiTransactionResponse): BigNumber => {
+  const gas = transaction.effects.gasUsed;
+
+  const computationCost = BigNumber(gas.computationCost);
+  const storageCost = BigNumber(gas.storageCost);
+  const storageRebate = BigNumber(gas.storageRebate);
+
+  return computationCost.plus(storageCost).minus(storageRebate);
+};
+
+/** Minimal view of a Sui event the staking extractor needs: struct tag + parsed Move fields. */
+type StakingEventLike = { type?: string; parsedJson?: unknown };
+
+/**
+ * Pull `{ validatorAddress, stakedAmount }` out of a transaction's events for an
+ * already-known operation kind. The staked-principal field name differs by event
+ * (`StakingRequestEvent.amount` vs `UnstakingRequestEvent.principal_amount`, per Sui
+ * `sui_system::validator`); both carry `validator_address`. Returns `null` when the
+ * matching event or its fields are absent.
+ */
+function stakingExtraFromEvents(
+  events: readonly StakingEventLike[] | null | undefined,
+  type: "DELEGATE" | "UNDELEGATE",
+): SuiStakingExtra | null {
+  const isUnstake = type === "UNDELEGATE";
+  const eventType = isUnstake ? UNSTAKING_REQUEST_EVENT : STAKING_REQUEST_EVENT;
+  const parsed = events?.find(e => e.type === eventType)?.parsedJson as
+    | {
+        amount?: string | number;
+        principal_amount?: string | number;
+        validator_address?: string;
+      }
+    | undefined;
+  const validatorAddress = parsed?.validator_address;
+  const rawAmount = isUnstake ? parsed?.principal_amount : parsed?.amount;
+  // Sui serializes u64 as a string on every transport; String()-coerce defensively.
+  const stakedAmount = String(rawAmount ?? "");
+  if (!validatorAddress || !stakedAmount) return null;
+  return { validatorAddress, stakedAmount };
+}
+
+/**
+ * Extract `{ validatorAddress, stakedAmount }` from a staking/unstaking transaction's events for
+ * the **bridge** operation (`transactionToOperation`). The event is authoritative and present at
+ * sync on every transport (the `events` selection in `TRANSACTIONS_BY_AFFECTED_ADDRESS` on
+ * GraphQL; the `events` read-mask path on gRPC) — which is
+ * what lets the bridge fill `op.extra` and drop the per-drawer re-fetch. Distinct from
+ * `getStakingEventDetails` (coin-framework path, different shape). Module-internal; returns `null`
+ * when not staking or the fields are absent.
+ */
+function getStakingExtra(response: SuiTransactionResponse): SuiStakingExtra | null {
+  const tx = response.transaction.data.transaction;
+  if (isStaking(tx)) return stakingExtraFromEvents(response.events, "DELEGATE");
+  if (isUnstaking(tx)) return stakingExtraFromEvents(response.events, "UNDELEGATE");
+  return null;
+}
+
+/**
+ * Backfill path for operations synced before staking extras were persisted on `op.extra`: the
+ * incremental sync never re-fetches them, so recover the extras on demand by digest. The caller
+ * knows the op `type`, so only the transaction's events are fetched, not the whole transaction.
+ *
+ * Transitional / internal-only: exposed via the `./getStakingExtraByDigest` subpath solely for the
+ * live-common drawer hook's legacy fallback; expected to be removed once pre-upgrade operations age
+ * out. Not a stable coin-sui API.
+ */
+export const getStakingExtraByDigest = (
+  context: SuiResolvedContext,
+  digest: string,
+  type: OperationType,
+): Promise<SuiStakingExtra | null> => {
+  if (type !== "DELEGATE" && type !== "UNDELEGATE") return Promise.resolve(null);
+  return withTransport(context, {
+    graphql: async api => {
+      const events = await getStakingEventsByDigestGraphQL(api, digest);
+      return stakingExtraFromEvents(events, type);
+    },
+    grpc: async api => {
+      const events = await getStakingEventsByDigestGrpc(api, digest);
+      return stakingExtraFromEvents(events, type);
+    },
+  });
+};
+
+/**
+ * The principal an unstake withdrew, summed over its `UnstakingRequestEvent`s: one transaction can
+ * withdraw several stakes. Zero when the transaction or its events are not found. GraphQL returns
+ * no events for an unknown digest, while gRPC throws; the gRPC not-found error maps to zero so
+ * both transports give the same result. GraphQL reads one page of events, so a full page can
+ * omit principals and throws instead of returning a partial sum.
+ */
+export const getUnstakedPrincipalByDigest = (
+  context: SuiResolvedContext,
+  digest: string,
+): Promise<BigNumber> =>
+  withTransport(context, {
+    graphql: async api => {
+      const events = await getStakingEventsByDigestGraphQL(api, digest);
+      if (events.length >= EVENTS_PAGE_SIZE) {
+        throw new Error(`Events of transaction ${digest} may exceed one page`);
+      }
+      return sumUnstakedPrincipal(events);
+    },
+    grpc: async api => {
+      try {
+        return sumUnstakedPrincipal(await getStakingEventsByDigestGrpc(api, digest));
+      } catch (error) {
+        if (isTransactionNotFound(error)) return new BigNumber(0);
+        throw error;
+      }
+    },
+  });
+
+/** The SDK throws "Transaction <digest> not found"; the transport reports a `NOT_FOUND` code. */
+function isTransactionNotFound(error: unknown): boolean {
+  return (
+    isNotFoundError(error) ||
+    (error instanceof Error && /^Transaction \S+ not found$/.test(error.message))
+  );
+}
+
+function sumUnstakedPrincipal(events: readonly StakingEventLike[]): BigNumber {
+  return events
+    .filter(e => e.type === UNSTAKING_REQUEST_EVENT)
+    .reduce((sum, e) => {
+      const parsed = e.parsedJson as { principal_amount?: string | number } | undefined;
+      return sum.plus(String(parsed?.principal_amount ?? 0));
+    }, new BigNumber(0));
+}
+
+/**
+ * Extract date from transaction
+ */
+export const getOperationDate = (transaction: SuiTransactionResponse): Date => {
+  return new Date(Number(transaction.timestampMs ?? 0));
+};
+
+/**
+ * Extract the fees payer from transaction (gasData.owner).
+ * For sponsored transactions this is the sponsor; otherwise it is the sender.
+ */
+export const getFeesPayer = (transaction: SuiTransactionResponse): string | undefined =>
+  transaction.transaction.data.gasData.owner || undefined;
+
+/**
+ * `DelegatedStake[]` regardless of transport. Both transports reconstruct from `StakedSui` objects +
+ * system-state (one extra rate lookup per Active stake's pool, deduped), and rate failures degrade
+ * `estimatedReward` to `"0"`.
+ */
+export const getDelegatedStakes = (
+  context: SuiResolvedContext,
+  owner: string,
+): Promise<DelegatedStake[]> =>
+  withTransport(context, {
+    graphql: api => getDelegatedStakesGraphQL(api, owner, context),
+    grpc: api => getDelegatedStakesGrpc(api, owner, context),
+  });
+
+/**
+ * Extract operation coin type from transaction
+ */
+export const getOperationCoinType = (transaction: SuiTransactionResponse): string => {
+  const changes = getUnifiedBalanceChanges(transaction);
+  if (changes.length === 0) {
+    return DEFAULT_COIN_TYPE;
+  }
+  const tokenBalanceChanges = changes.filter(({ coinType }) => coinType !== DEFAULT_COIN_TYPE);
+  if (tokenBalanceChanges.length > 0) {
+    return tokenBalanceChanges[0].coinType;
+  }
+  return DEFAULT_COIN_TYPE;
+};
+
+/**
+ * Map the Sui history transaction to a Ledger Live Operation
+ */
+export function transactionToOperation(
+  accountId: string,
+  address: string,
+  transaction: SuiTransactionResponse,
+): Operation {
+  const type = getOperationType(address, transaction);
+
+  const coinType = getOperationCoinType(transaction);
+  const hash = transaction.digest;
+
+  // Eagerly attach staking metadata at sync time so the operation-details
+  // drawer can render synchronously from `extra` instead of re-fetching the
+  // whole transaction by digest.
+  const isStakingOp = type === "DELEGATE" || type === "UNDELEGATE";
+  const stakingExtra = isStakingOp ? getStakingExtra(transaction) : null;
+  const fee = getOperationFee(transaction);
+
+  return {
+    id: encodeOperationId(accountId, hash, type),
+    accountId,
+    // warning this is false:
+    blockHash: hash,
+    blockHeight: BLOCK_HEIGHT,
+    date: getOperationDate(transaction),
+    extra: {
+      coinType,
+      ...(stakingExtra ?? {}),
+      ...(isStakingOp ? { principalExcluded: "true" } : {}),
+    },
+    fee,
+    hasFailed: transaction.effects.status.status !== "success",
+    hash,
+    recipients: getOperationRecipients(transaction.transaction.data),
+    senders: getOperationSenders(transaction.transaction.data),
+    type,
+    value: isStakingOp
+      ? getStakingOperationValue(address, transaction, fee)
+      : getOperationAmount(address, transaction, coinType),
+  };
+}
+
+/**
+ * A stake or unstake moves SUI between liquid and staked, and the account balance counts both. A
+ * stake therefore moves the balance only by the gas this account paid: the fee, or zero when a
+ * sponsor paid it. An unstake also pays out the reward, which the history must add at that point,
+ * so its value is the gas minus the reward and can be negative. The principal lives in
+ * `extra.stakedAmount`.
+ */
+export const getStakingOperationValue = (
+  address: string,
+  transaction: SuiTransactionResponse,
+  fee: BigNumber,
+): BigNumber => {
+  const payer = getFeesPayer(transaction);
+  const paidByAccount =
+    !payer || normalizeSuiAddressForComparison(payer) === normalizeSuiAddressForComparison(address);
+  const gas = paidByAccount ? fee : new BigNumber(0);
+  // One transaction can withdraw several stakes, each with its own event.
+  const reward = (transaction.events ?? [])
+    .filter(e => e.type === UNSTAKING_REQUEST_EVENT)
+    .reduce((sum, e) => {
+      const parsed = e.parsedJson as { reward_amount?: string | number } | undefined;
+      return sum.plus(String(parsed?.reward_amount ?? 0));
+    }, new BigNumber(0));
+  return gas.minus(reward);
+};
+
+// This function is only used by coin-framework code path
+// Logic is similar to getOperationAmount, but we guarantee to return a positive amount in any case
+// If there is need to display negative amount for staking or unstaking, the view can handle it based on the type of the operation
+export const getOperationAmountCoinFramework = (
+  address: string,
+  transaction: SuiTransactionResponse,
+  coinType: string,
+): BigNumber => {
+  const zero = BigNumber(0);
+
+  const tx = transaction.transaction.data.transaction;
+  const changes = getUnifiedBalanceChanges(transaction);
+  if (isStaking(tx) || isUnstaking(tx)) {
+    if (changes.length > 0)
+      return removeFeesFromAmountForNative(changes[0], getOperationFee(transaction)).abs();
+    return BigNumber(0);
+  } else {
+    return changes
+      .filter(
+        balanceChange => balanceChange.address === address && balanceChange.coinType === coinType,
+      )
+      .map(change => {
+        if (isSender(address, transaction.transaction.data))
+          return removeFeesFromAmountForNative(change, getOperationFee(transaction)).abs();
+        else return BigNumber(change.amount).abs();
+      })
+      .reduce((acc, curr) => acc.plus(curr), zero);
+  }
+};
+
+/**
+ * Extract staking/unstaking event details for the **coin-framework** operation
+ * (`transactionToCoinFrameworkOperation`) — distinct from `getStakingExtra` above, which feeds the
+ * bridge op a `{ validatorAddress, stakedAmount }`; this returns `stakedObjectId`/`rewardAmount`/
+ * `withdrawnAmount`. `StakingRequestEvent` carries no `staked_sui_id`, so `stakedObjectId` is
+ * best-effort — the `v !== undefined` filter drops it when absent (the norm) and it's kept for
+ * forward-compat.
+ */
+export function getStakingEventDetails(
+  transaction: SuiTransactionResponse,
+): Record<string, unknown> {
+  const stakingDetails = transaction.events.find(e => e.type === STAKING_REQUEST_EVENT)
+    ?.parsedJson as Record<string, string> | undefined;
+
+  if (stakingDetails) {
+    return Object.fromEntries(
+      Object.entries({
+        stakedObjectId: stakingDetails.staked_sui_id,
+        validatorAddress: stakingDetails.validator_address,
+      }).filter(([, v]) => v !== undefined),
+    );
+  }
+
+  const unstakingDetails = transaction.events.find(e => e.type === UNSTAKING_REQUEST_EVENT)
+    ?.parsedJson as Record<string, string> | undefined;
+
+  if (unstakingDetails) {
+    return Object.fromEntries(
+      Object.entries({
+        rewardAmount: unstakingDetails.reward_amount
+          ? BigInt(unstakingDetails.reward_amount)
+          : undefined,
+        validatorAddress: unstakingDetails.validator_address,
+        withdrawnAmount: unstakingDetails.principal_amount
+          ? BigInt(unstakingDetails.principal_amount)
+          : undefined,
+      }).filter(([, v]) => v !== undefined),
+    );
+  }
+
+  return {};
+}
+
+/**
+ * This function is only used by coin-framework code path
+ *
+ * @returns the operation converted. Note that if param `transaction` was retrieved as an "IN" operations, the type may be converted to "OUT".
+ *    It happens for most "OUT" operations because the sender receive a new version of the coin objects.
+ */
+export function transactionToCoinFrameworkOperation(
+  address: string,
+  transaction: SuiTransactionResponse,
+  checkpointHash?: string,
+): Op {
+  const type = getOperationType(address, transaction);
+  const coinType = getOperationCoinType(transaction);
+  const hash = transaction.digest;
+
+  const blockHeight = Number.parseInt(transaction.checkpoint || "0", 10);
+  const blockHash =
+    checkpointHash || (blockHeight > 0 ? `synthetic-${transaction.checkpoint}` : "");
+
+  const feesPayer = getFeesPayer(transaction);
+
+  const op: Op = {
+    id: hash,
+    tx: {
+      date: getOperationDate(transaction),
+      hash,
+      fees: BigInt(getOperationFee(transaction).toString()),
+      feesAsset: { type: "native" },
+      ...(feesPayer ? { feesPayer } : {}),
+      block: {
+        height: blockHeight,
+        hash: blockHash,
+        time: getOperationDate(transaction),
+      },
+      failed: transaction.effects.status.status !== "success",
+    },
+    asset: toSuiAsset(coinType),
+    recipients: getOperationRecipients(transaction.transaction.data),
+    senders: getOperationSenders(transaction.transaction.data),
+    type,
+    value: BigInt(getOperationAmountCoinFramework(address, transaction, coinType).toString()),
+  };
+
+  if (type === "DELEGATE" || type === "UNDELEGATE") {
+    op.details = {
+      stakedAmount: op.value,
+      ...getStakingEventDetails(transaction),
+    };
+    // for staking, the amount is stored in the details
+    op.value = 0n;
+  }
+
+  return op;
+}
+
+/** Convert a Sui checkpoint to a {@link BlockInfo}. */
+export function toBlockInfo(checkpoint: SuiCheckpoint): BlockInfo {
+  const info: BlockInfo = {
+    height: Number(checkpoint.sequenceNumber),
+    hash: checkpoint.digest,
+    time: new Date(Number.parseInt(checkpoint.timestampMs, 10)),
+  };
+
+  if (typeof checkpoint.previousDigest === "string") {
+    return {
+      ...info,
+      parent: {
+        height: Number(checkpoint.sequenceNumber) - 1,
+        hash: checkpoint.previousDigest,
+      },
+    };
+  }
+
+  return info;
+}
+
+/**
+ * Convert a Sui transaction to a {@link BlockTransaction}.
+ *
+ * Notes:
+ *  - transfers are generated from balance changes rather than effects,
+ * therefore the peer is not populated.
+ *  - all other operation types are ignored
+ *
+ * @param transaction Sui transaction
+ */
+export function toBlockTransaction(transaction: SuiTransactionResponse): BlockTransaction {
+  const operationFee = getOperationFee(transaction);
+  const feesPayer = getFeesPayer(transaction);
+  const changes = getUnifiedBalanceChanges(transaction);
+  return {
+    hash: transaction.digest,
+    failed: transaction.effects.status.status !== "success",
+    operations: changes.flatMap(change => toBlockOperation(transaction, change, operationFee)),
+    fees: BigInt(operationFee.toString()),
+    feesAsset: { type: "native" },
+    ...(feesPayer ? { feesPayer } : {}),
+  };
+}
+
+export function removeFeesFromAmountForNative(
+  change: SuiBalanceChange,
+  fees: BigNumber,
+): BigNumber {
+  if (change.coinType === DEFAULT_COIN_TYPE) return BigNumber(change.amount).plus(fees);
+  return BigNumber(change.amount);
+}
+
+/**
+ * Convert a Sui balance change to a {@link BlockOperation}.
+ *
+ * @param transaction
+ * @param change balance change
+ * @param fees transaction fees to be deducted from the amount if applicable
+ */
+export function toBlockOperation(
+  transaction: SuiTransactionResponse,
+  change: SuiBalanceChange,
+  fees: BigNumber,
+): BlockOperation[] {
+  const address = change.address;
+  const operationType = getOperationType(address, transaction);
+
+  function transferOp(peer: string | undefined, amount: bigint): BlockOperation {
+    const op: BlockOperation = {
+      type: "transfer",
+      address: address,
+      asset: toSuiAsset(change.coinType),
+      amount: amount,
+    };
+    if (peer) op.peer = peer;
+    return op;
+  }
+
+  switch (operationType) {
+    case "IN":
+      return [
+        transferOp(getOperationSenders(transaction.transaction.data).at(0), BigInt(change.amount)),
+      ];
+    case "OUT":
+      return [
+        transferOp(
+          getOperationRecipients(transaction.transaction.data).at(0),
+          BigInt(removeFeesFromAmountForNative(change, fees).toString()),
+        ),
+      ];
+    case "DELEGATE":
+    case "UNDELEGATE":
+      return [
+        {
+          type: "other",
+          operationType: operationType,
+          address,
+          asset: toSuiAsset(change.coinType),
+          stakedAmount: BigInt(removeFeesFromAmountForNative(change, fees).toString()),
+        },
+      ];
+    default:
+      return [
+        {
+          type: "transfer",
+          address: address,
+          asset: toSuiAsset(change.coinType),
+          amount: BigInt(change.amount),
+        },
+      ];
+  }
+}
+
+/**
+ * Convert a SUI coin type to a {@link SuiAsset}.
+ *
+ * @param coinType coin type, as returned by the node
+ */
+export function toSuiAsset(coinType: string): AssetInfo {
+  switch (coinType) {
+    case DEFAULT_COIN_TYPE:
+      return { type: "native" };
+    default:
+      return { type: "token", assetReference: coinType };
+  }
+}
+
+export const getLastBlock = (context: SuiResolvedContext): Promise<MinimalCheckpoint> =>
+  withTransport(context, {
+    graphql: getLastBlockGraphQL,
+    grpc: async api => {
+      const { digest, sequenceNumber, timestampMs } = await getLastBlockGrpc(api);
+      return { digest, sequenceNumber, timestampMs };
+    },
+  });
+
+/**
+ * Paginated transaction history. GraphQL: a single `transactions(filter: { affectedAddress })`
+ * query covers sender/sponsor/recipient in one round-trip. gRPC: `ListTransactions` streams on the
+ * affected-address filter, same single-pass shape.
+ *
+ * Both arms accumulate up to `node.maxSyncTransactions` operations, walking pages of
+ * `node.maxTxQuery`.
+ */
+export const getOperations = async (
+  context: SuiResolvedContext,
+  accountId: string,
+  addr: string,
+  cursor?: string | null,
+): Promise<Operation[]> => {
+  const { limit, pageSize } = getHistoryTuning(context.config);
+  return withTransport(context, {
+    graphql: async api => {
+      // The bridge passes `cursor = latestHash(operations) = transaction.digest` (see
+      // `bridge/synchronisation.ts` + `transactionToOperation`), which is a Sui digest
+      // — NOT an opaque GraphQL connection cursor. Translate it to a server-side
+      // `afterCheckpoint` filter so incremental sync returns only newer ops.
+      //
+      // The bound keeps the cursor's own checkpoint in range: it can hold several of this address's
+      // transactions and the previous sync may have stopped partway through them, so excluding it
+      // would strand the rest. Re-delivered operations are harmless — `mergeOps` dedupes by id and
+      // documents that it expects overlap with what the account already has.
+      const cursorDigest = typeof cursor === "string" ? cursor : null;
+      let filter: { afterCheckpoint?: number } | undefined;
+      if (cursorDigest) {
+        const seq = await resolveCheckpointSequenceForDigestGraphQL(api, cursorDigest);
+        // `afterCheckpoint` is exclusive, so keeping checkpoint `seq` in range means bounding at
+        // `seq - 1`. At genesis there is nothing below to exclude, and `afterCheckpoint: 0` would
+        // exclude checkpoint 0 itself — so the bound is dropped instead.
+        if (seq !== null && seq > 0) filter = { afterCheckpoint: seq - 1 };
+      }
+      // The server caps `last` at 50, so pages of that size accumulate up to the sync limit.
+      // A single page would cap the account at its newest 50 operations permanently: this path
+      // runs once per sync and always resumes from the newest stored digest, so what it skips is
+      // never requested again.
+      // Ascending only once the cursor gave a real lower bound. Without one — a first sync, or a
+      // digest this index no longer holds — ascending would read the oldest slice of all history and
+      // never reach the recent operations.
+      const { items } = await getTransactionsByAddressGraphQL(
+        api,
+        addr,
+        limit,
+        pageSize,
+        null,
+        filter,
+        filter?.afterCheckpoint === undefined ? "desc" : "asc",
+      );
+      return items
+        .filter(tx => !isSettlementTransaction(tx))
+        .sort(compareOperations("desc"))
+        .map(transaction => transactionToOperation(accountId, addr, transaction));
+    },
+    grpc: async api => {
+      // Same digest-cursor translation as the GraphQL arm, and the same inclusive bound:
+      // `startCheckpoint` is inclusive, so passing the cursor's checkpoint keeps its unsynced
+      // siblings in range. `mergeOps` dedupes the ones already stored.
+      const cursorDigest = typeof cursor === "string" ? cursor : null;
+      let startCheckpoint: number | undefined;
+      if (cursorDigest) {
+        const seq = await resolveCheckpointForDigestGrpc(api, cursorDigest);
+        if (seq !== null) startCheckpoint = seq;
+      }
+      // Same depth and direction rule as the GraphQL arm above: descending for a first sync,
+      // ascending from a cursor — see {@link listHistoryByAddressGrpc}.
+      const transactions = await listHistoryByAddressGrpc(api, {
+        address: addr,
+        limit,
+        pageSize,
+        order: startCheckpoint === undefined ? "desc" : "asc",
+        ...(startCheckpoint !== undefined && { startCheckpoint }),
+      });
+      return transactions
+        .filter(tx => isFinalizedGrpcTx(tx) && !isSettlementTransaction(tx))
+        .sort(compareOperations("desc"))
+        .map(transaction => transactionToOperation(accountId, addr, transaction));
+    },
+  });
+};
+
+function compareOperations(
+  order: "asc" | "desc",
+): (a: SuiTransactionResponse, b: SuiTransactionResponse) => number {
+  return (a, b) =>
+    compareTimestampAndDigest(
+      order,
+      Number(a.timestampMs ?? 0),
+      a.digest,
+      Number(b.timestampMs ?? 0),
+      b.digest,
+    );
+}
+
+function compareTimestampAndDigest(
+  order: "asc" | "desc",
+  timestampA: number,
+  digestA: string,
+  timestampB: number,
+  digestB: string,
+): number {
+  if (timestampA !== timestampB)
+    return order === "asc" ? timestampA - timestampB : timestampB - timestampA;
+  if (digestA === digestB) return 0;
+  if (order === "asc") return digestA < digestB ? -1 : 1;
+  return digestA > digestB ? -1 : 1;
+}
+
+function isStrictlyAfterCursor(
+  op: SuiTransactionResponse,
+  cursor: ListOperationsCursor,
+  order: "asc" | "desc",
+): boolean {
+  if (op.digest === cursor.digest) return false;
+  return (
+    compareTimestampAndDigest(
+      order,
+      Number(op.timestampMs ?? 0),
+      op.digest,
+      cursor.timestamp,
+      cursor.digest,
+    ) > 0
+  );
+}
+
+/**
+ * Removes operations the previous page already delivered. Both history arms rely on this, and it is
+ * why their server-side checkpoint bounds must *include* the cursor's own checkpoint:
+ *
+ * A checkpoint can hold several transactions for one address, and they share its `timestampMs`, so
+ * the cursor comparison falls through to the digest tie-break. A page boundary can therefore land
+ * inside a checkpoint. Excluding that checkpoint from the next query drops its remainder for good —
+ * this filter can only remove what the server returned, never recover what it withheld.
+ *
+ * The cost of including it is a page of already-seen items. That is fine except when one checkpoint
+ * holds a full page of the address's transactions, where nothing survives the filter and pagination
+ * would end early; each arm then steps its bound past that checkpoint once.
+ *
+ * It also follows that a page's surviving count says nothing about whether history remains: the
+ * resume point is re-fetched and dropped every time, so a cursor-fed page never reaches the page size
+ * even mid-history. Each arm therefore takes "is there more?" from the server.
+ */
+function dropOperationsBeforeCursor(params: {
+  operations: SuiTransactionResponse[];
+  order: "asc" | "desc";
+  cursor: ListOperationsCursor | null;
+}): SuiTransactionResponse[] {
+  const { operations, order, cursor } = params;
+  if (!cursor) return operations;
+  return operations.filter(op => isStrictlyAfterCursor(op, cursor, order));
+}
+
+type ListOperationsCursor = {
+  digest: string;
+  timestamp: number;
+};
+
+function serializeListOperationsCursor(cursor: ListOperationsCursor): string {
+  return `${cursor.timestamp}:${cursor.digest}`;
+}
+
+function parseListOperationsCursor(cursor: string | undefined): ListOperationsCursor | null {
+  if (!cursor) return null;
+
+  const sepIdx = cursor.indexOf(":");
+  if (sepIdx <= 0 || sepIdx === cursor.length - 1) {
+    throw new Error("Invalid list operations cursor format: missing timestamp or digest");
+  }
+
+  const ts = Number(cursor.slice(0, sepIdx));
+  const digest = cursor.slice(sepIdx + 1);
+  if (!Number.isFinite(ts) || !digest) {
+    throw new Error("Invalid list operations cursor format: invalid timestamp or digest");
+  }
+
+  return { digest, timestamp: ts };
+}
+
+export const getListOperations = async (
+  context: SuiResolvedContext,
+  addr: string,
+  order: "asc" | "desc",
+  cursor?: string,
+): Promise<Page<Op>> => {
+  const pageSize = LIST_OPERATIONS_PAGE_SIZE;
+  const parsedCursor = parseListOperationsCursor(cursor);
+
+  // GraphQL path: alpaca cursor (`timestamp:digest`) → server-side
+  // `before/afterCheckpoint` filter via a digest→checkpoint lookup.
+  if (isGraphQLEnabled(context.config)) {
+    return withGraphQLApi(context, async api => {
+      let cursorCheckpoint: number | null = null;
+      if (parsedCursor) {
+        cursorCheckpoint = await resolveCheckpointSequenceForDigestGraphQL(
+          api,
+          parsedCursor.digest,
+        );
+      }
+      // The bound includes the cursor's own checkpoint — see {@link dropOperationsBeforeCursor}. The
+      // ±1 achieves that whether the server treats these filters as strict or inclusive; either way
+      // the extra checkpoint's items sit on the wrong side of the cursor and the drop below clears
+      // them.
+      const boundsFrom = (
+        seq: number,
+        includeCursorCheckpoint: boolean,
+      ): { beforeCheckpoint?: number; afterCheckpoint?: number } => {
+        if (order === "desc") {
+          return { beforeCheckpoint: includeCursorCheckpoint ? seq + 1 : seq };
+        }
+        if (!includeCursorCheckpoint) return { afterCheckpoint: seq };
+        // `afterCheckpoint: 0` would exclude checkpoint 0 itself, so genesis drops the bound.
+        return seq === 0 ? {} : { afterCheckpoint: seq - 1 };
+      };
+
+      const fetchPage = async (
+        filter: { beforeCheckpoint?: number; afterCheckpoint?: number } | undefined,
+      ) => {
+        const { transactions, hasPreviousPage, hasNextPage } = await getTransactionsPageGraphQL(
+          api,
+          addr,
+          pageSize,
+          filter,
+          order,
+        );
+        const finalized = [...transactions];
+        finalized.sort(compareOperations(order));
+        const sorted = finalized.filter(tx => !isSettlementTransaction(tx));
+        return {
+          received: transactions.length,
+          // The connection walks backwards, so "more to come" is `hasPreviousPage` going desc and
+          // `hasNextPage` going asc.
+          serverHasMore: order === "desc" ? hasPreviousPage : hasNextPage,
+          // Resume point when nothing survives the client-side filters — see the `next` gate below.
+          boundary: finalized.at(-1),
+          afterCursor: dropOperationsBeforeCursor({
+            operations: sorted,
+            order,
+            cursor: parsedCursor,
+          }),
+        };
+      };
+
+      let page = await fetchPage(
+        cursorCheckpoint === null ? undefined : boundsFrom(cursorCheckpoint, true),
+      );
+      // Same stall guard as the gRPC arm.
+      if (cursorCheckpoint !== null && page.afterCursor.length === 0 && page.received >= pageSize) {
+        page = await fetchPage(boundsFrom(cursorCheckpoint, false));
+      }
+      const afterCursor = page.afterCursor;
+      const checkpointDigests = await getCheckpointDigestsGraphQL(
+        api,
+        afterCursor.map(tx => Number(tx.checkpoint)),
+        context.logger,
+        getFetchTuning(context.config).timeoutMs,
+      );
+      const items = afterCursor.map(tx =>
+        transactionToCoinFrameworkOperation(
+          addr,
+          tx,
+          tx.checkpoint ? checkpointDigests.get(tx.checkpoint) : undefined,
+        ),
+      );
+      // Same boundary fallback as the gRPC arm.
+      const last = afterCursor.at(-1) ?? page.boundary;
+      // The connection answers "is there more?" directly — see {@link dropOperationsBeforeCursor}
+      // for why the surviving count cannot.
+      const next =
+        page.serverHasMore && last?.timestampMs
+          ? serializeListOperationsCursor({
+              digest: last.digest,
+              timestamp: Number(last.timestampMs),
+            })
+          : undefined;
+      return { items, next };
+    }).catch(rethrowHistoryPruned);
+  }
+
+  return withGrpcApi(context, async api => {
+    // The alpaca cursor is `timestamp:digest`; translate its digest to a checkpoint bound in the
+    // direction of travel, including the cursor's own checkpoint — see
+    // {@link dropOperationsBeforeCursor}. `startCheckpoint` is inclusive, `endCheckpoint` exclusive.
+    const cursorCheckpoint = parsedCursor
+      ? await resolveCheckpointForDigestGrpc(api, parsedCursor.digest)
+      : null;
+    const boundsFrom = (seq: number, includeCursorCheckpoint: boolean) =>
+      order === "desc"
+        ? { endCheckpoint: includeCursorCheckpoint ? seq + 1 : seq }
+        : { startCheckpoint: includeCursorCheckpoint ? seq : seq + 1 };
+
+    const fetchPage = async (bounds: { startCheckpoint?: number; endCheckpoint?: number }) => {
+      const { transactions, endReason } = await listTransactionsByAddressGrpc(api, {
+        address: addr,
+        limit: pageSize,
+        order,
+        ...bounds,
+      });
+      const finalized = transactions.filter(isFinalizedGrpcTx).sort(compareOperations(order));
+      const sorted = finalized.filter(tx => !isSettlementTransaction(tx));
+      return {
+        received: transactions.length,
+        serverHasMore: grpcPageMayHaveMore(endReason, transactions.length, pageSize),
+        // Furthest point the server actually reached, before settlement filtering and
+        // cursor-dropping. It is the resume point when nothing survives those, so a page made
+        // entirely of settlement transactions still advances the walk — see the `next` gate below.
+        boundary: finalized.at(-1),
+        afterCursor: dropOperationsBeforeCursor({
+          operations: sorted,
+          order,
+          cursor: parsedCursor,
+        }),
+      };
+    };
+
+    let page = await fetchPage(cursorCheckpoint === null ? {} : boundsFrom(cursorCheckpoint, true));
+    // Stall guard: only reachable at ≥ `LIST_OPERATIONS_PAGE_SIZE` transactions for this address
+    // in one checkpoint, and it trades that checkpoint's unseen remainder for pagination that keeps
+    // moving. See {@link dropOperationsBeforeCursor}.
+    if (cursorCheckpoint !== null && page.afterCursor.length === 0 && page.received >= pageSize) {
+      page = await fetchPage(boundsFrom(cursorCheckpoint, false));
+    }
+    const afterCursor = page.afterCursor;
+    // One extra streamed call buys the real `blockHash` the other transports report; anything
+    // unresolved keeps the mapper's `synthetic-<sequence>` fallback.
+    const checkpointDigests = await fetchCheckpointDigestsGrpc(
+      api,
+      {
+        address: addr,
+        sequences: afterCursor
+          .map(tx => Number(tx.checkpoint))
+          .filter(seq => Number.isFinite(seq) && seq > 0),
+        limit: pageSize,
+      },
+      context.logger,
+    );
+    const items = afterCursor.map(tx =>
+      transactionToCoinFrameworkOperation(
+        addr,
+        tx,
+        tx.checkpoint ? checkpointDigests.get(tx.checkpoint) : undefined,
+      ),
+    );
+    // Only a page that returned nothing at all leaves no resume point: the opaque watermark that
+    // would cover it does not fit this cursor format.
+    const last = afterCursor.at(-1) ?? page.boundary;
+    // The stream's own stop reason answers "is there more?" — see {@link grpcPageMayHaveMore}. The
+    // surviving count cannot: settlement filtering and cursor-dropping both shrink a page that had
+    // more behind it, and a filtered scan can stop on its server-side budget short of the limit.
+    const next =
+      page.serverHasMore && last?.timestampMs
+        ? serializeListOperationsCursor({
+            digest: last.digest,
+            timestamp: Number(last.timestampMs),
+          })
+        : undefined;
+    return { items, next };
+  });
+};
+
+// Sequence numbers are UInt53 — fit in the JS safe-integer range. Base58 digests (~44 chars)
+// fail `^\d+$`. The `isSafeInteger` check rules out 16-digit numeric strings above 2^53-1 that
+// would silently lose precision via `Number(id)`.
+const isSequenceNumber = (id: string): boolean => {
+  if (id.length === 0 || !/^\d+$/.test(id)) return false;
+  const seq = Number(id);
+  return Number.isSafeInteger(seq) && seq >= 0;
+};
+
+/**
+ * Get a checkpoint metadata. gRPC accepts either a sequence number or a digest; GraphQL
+ * only accepts a sequence number — digest IDs throw. Returns the narrow {@link MinimalCheckpoint}.
+ */
+export const getCheckpoint = async (
+  context: SuiResolvedContext,
+  id: string,
+): Promise<MinimalCheckpoint> => {
+  if (isGraphQLEnabled(context.config) && !isSequenceNumber(id)) {
+    throw new Error(
+      `getCheckpoint(${id}): digest-based lookups are not supported on the GraphQL transport. ` +
+        "Pass a sequence number, or route this caller through the gRPC endpoint.",
+    );
+  }
+  return withTransport(context, {
+    graphql: api => getCheckpointGraphQL(api, id),
+    // Project down explicitly: `getCheckpointGrpc` also carries `previousDigest` for
+    // `toBlockInfo`, and `MinimalCheckpoint` is a narrowed contract the other arms honour.
+    grpc: async api => {
+      const { digest, sequenceNumber, timestampMs } = await getCheckpointGrpc(api, id);
+      return { digest, sequenceNumber, timestampMs };
+    },
+  });
+};
+
+/** Checkpoint metadata only; see {@link getBlock} for the variant that includes the transactions. */
+export const getBlockInfo = async (context: SuiResolvedContext, id: string): Promise<BlockInfo> => {
+  const fromGrpc = async (api: SuiGrpcClient): Promise<BlockInfo> =>
+    toBlockInfo(await getCheckpointGrpc(api, id));
+  // GraphQL `checkpoint(...)` only accepts UInt53 sequence numbers, so digest lookups fall
+  // back to gRPC there, whose `GetCheckpoint` takes either.
+  if (!isSequenceNumber(id) && getTransport(context.config) === "graphql") {
+    return withGrpcApi(context, fromGrpc);
+  }
+  return withTransport(context, {
+    graphql: async api => {
+      const cp = await getBlockInfoFieldsGraphQL(api, Number(id)).catch(rethrowHistoryPruned);
+      if (!cp) throw new Error(`GraphQL Checkpoint not found: ${id}`);
+      return toBlockInfo(cp);
+    },
+    grpc: fromGrpc,
+  });
+};
+
+/** Checkpoint metadata + all transactions in the block; see {@link getBlockInfo} for the metadata-only variant. */
+export const getBlock = async (context: SuiResolvedContext, id: string): Promise<Block> => {
+  const fromGrpc = async (api: SuiGrpcClient): Promise<Block> => {
+    const block = await getBlockGrpc(api, id);
+    return {
+      info: toBlockInfo(block.info),
+      transactions: block.transactions
+        .filter(tx => !isSettlementTransaction(tx))
+        .map(toBlockTransaction),
+    };
+  };
+  // GraphQL `checkpoint(...)` only accepts UInt53 sequence numbers, so digest lookups fall
+  // back to gRPC there, whose `GetCheckpoint` takes either.
+  if (!isSequenceNumber(id) && getTransport(context.config) === "graphql") {
+    return withGrpcApi(context, fromGrpc);
+  }
+  return withTransport(context, {
+    graphql: async api => {
+      const block = await getBlockGraphQL(api, Number(id)).catch(rethrowHistoryPruned);
+      if (!block) throw new Error(`GraphQL Block not found: ${id}`);
+      return {
+        info: toBlockInfo(block.info),
+        transactions: block.transactions
+          .filter(tx => !isSettlementTransaction(tx))
+          .map(toBlockTransaction),
+      };
+    },
+    grpc: fromGrpc,
+  });
+};
+
+/**
+ * Get coins for a given address and coin type, stopping when we have enough to cover the amount.
+ * Returns the minimum coins needed to cover the required amount.
+ *
+ * Post SIP-58 `listCoins` returns "fake coin" objects that represent
+ * the address-level balance. These synthetic coins are indistinguishable from
+ * real coin objects at the API level (`CoinStruct` shape) and can be used in
+ * `mergeCoins` / `splitCoins` just like real ones. The transaction builder
+ * transparently converts them into `FundsWithdrawal` operations.
+ */
+export const getCoinsForAmount = async (
+  client: ClientWithCoreApi,
+  address: string,
+  coinType: string,
+  requiredAmount: bigint,
+) => {
+  const coins: {
+    coinObjectId: string;
+    version: string;
+    digest: string;
+    balance: string;
+  }[] = [];
+  let cursor: string | null = null;
+  let hasNextPage = true;
+  let totalBalance = 0n;
+
+  // `client.core.listCoins` is shared between gRPC and the synthetic
+  // GraphQL adapter; the SDK normalizes both to the same `Coin[]` shape.
+  while (hasNextPage && totalBalance < requiredAmount) {
+    const response = await client.core.listCoins({
+      owner: address,
+      coinType,
+      cursor,
+    });
+
+    const validCoins = response.objects
+      .filter(coin => BigInt(coin.balance) > 0n)
+      .sort((a, b) => {
+        const diff = BigInt(b.balance) - BigInt(a.balance);
+        return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+      });
+
+    let currentBalance = totalBalance;
+    let i = 0;
+    while (i < validCoins.length && currentBalance < requiredAmount) {
+      const coin = validCoins[i];
+      coins.push({
+        coinObjectId: coin.objectId,
+        version: coin.version,
+        digest: coin.digest,
+        balance: coin.balance,
+      });
+      currentBalance += BigInt(coin.balance);
+      i++;
+    }
+    totalBalance = currentBalance;
+
+    cursor = response.cursor;
+    hasNextPage = response.hasNextPage && totalBalance < requiredAmount;
+  }
+
+  return coins;
+};
+
+type SuiFundingModel = {
+  /** SIP-58 address-balance portion of the SUI balance. */
+  addressBalance: bigint;
+  /** Real SUI coin objects (the SDK's `coinBalance` = total − address balance). */
+  realCoinBalance: bigint;
+  /**
+   * Source gas from the address balance via `setGasPayment([])`. Only when there
+   * are no real coin objects — otherwise let the SDK auto-select a real coin for
+   * gas so the *entire* address balance stays available for the transfer.
+   */
+  gasFromAddressBalance: boolean;
+  /**
+   * Split the transfer straight out of `tx.gas`. Only for the classic
+   * coin-object-only account (no address balance); when an address balance
+   * exists the transfer is resolved via `coinWithBalance` instead.
+   */
+  transferFromGasCoin: boolean;
+};
+
+/**
+ * Decide how a send funds its gas vs. its transfer (`getCoins` is unusable post-SIP-58 — it
+ * returns synthetic "fake coins" for the address balance, so we read `client.core.getBalance`).
+ *
+ * Gas comes from real coin objects whenever any exist, keeping the full address balance free for
+ * the transfer — forcing `setGasPayment([])` while the transfer also drains the address balance is
+ * what overdrew it (`amount + gasBudget > addressBalance`) and failed at broadcast. Only with no
+ * real coins do we fall back to address-balance gas (then `total === addressBalance`, so the
+ * existing `amount + gasBudget ≤ total` check already prevents an overdraw).
+ */
+async function getSuiFundingModel(
+  client: ClientWithCoreApi,
+  address: string,
+): Promise<SuiFundingModel> {
+  const { balance } = await client.core.getBalance({
+    owner: address,
+    coinType: DEFAULT_COIN_TYPE,
+  });
+  const addressBalance = BigInt(balance.addressBalance);
+  const realCoinBalance = BigInt(balance.coinBalance);
+  return {
+    addressBalance,
+    realCoinBalance,
+    gasFromAddressBalance: realCoinBalance === 0n,
+    transferFromGasCoin: addressBalance === 0n && realCoinBalance > 0n,
+  };
+}
+
+/**
+ * Creates a Sui transaction block for transferring coins.
+ *
+ * @param address - The sender's address
+ * @param transaction - The transaction details including recipient, amount, and coin type
+ * @param withObjects - Return serialized input objects used in the transaction
+ * @param resolution - For token clear signing
+ * @returns Promise<TransactionBlock> - A built transaction block ready for execution
+ *
+ */
+export const createTransaction = async (
+  context: SuiResolvedContext,
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean = false,
+  resolution?: Resolution,
+): Promise<CoreTransaction> => {
+  const { serialized, bcsObjects } = await createTransactionFromMode(
+    context,
+    address,
+    transaction,
+    withObjects,
+  );
+
+  return {
+    unsigned: serialized,
+    ...(withObjects ? { objects: bcsObjects } : {}),
+    ...(transaction.coinType !== DEFAULT_COIN_TYPE && resolution ? { resolution } : {}),
+  };
+};
+
+const createTransactionFromMode = (
+  context: SuiResolvedContext,
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+) => {
+  const { mode } = transaction;
+  switch (mode) {
+    case "delegate":
+      return createTransactionForDelegate(context, address, transaction, withObjects);
+    case "undelegate":
+      return createTransactionForUndelegate(context, address, transaction, withObjects);
+    default:
+      return createTransactionForOthers(context, address, transaction, withObjects);
+  }
+};
+
+/**
+ * Shared post-processing for the three transaction builders: build BCS via
+ * `Transaction.build({ client })` and optionally collect input-object BCS for
+ * clear-signing. Every transport flows through this — gRPC passes a
+ * `SuiGrpcClient`, and GraphQL the synthetic `ClientWithCoreApi` from
+ * `makeSuiClientFromGraphQL`.
+ */
+async function finalizeBuild(
+  tx: Transaction,
+  client: ClientWithCoreApi,
+  withObjects: boolean,
+): Promise<{ serialized: Uint8Array; bcsObjects: Uint8Array[] }> {
+  const serialized = await tx.build({ client });
+  const bcsObjects = withObjects ? (await getInputObjects(tx, client)).bcsObjects : [];
+  return { serialized, bcsObjects };
+}
+
+/**
+ * SIP-58: when no coin objects exist, `setGasPayment([])` tells the network
+ * to source gas from the address balance via FundsWithdrawal.
+ */
+const buildDelegateBody = async (
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+  client: ClientWithCoreApi,
+) => {
+  const tx = new Transaction();
+  const sender = ensureAddressFormat(address);
+  tx.setSender(sender);
+
+  const { gasFromAddressBalance, transferFromGasCoin } = await getSuiFundingModel(client, sender);
+  if (gasFromAddressBalance) {
+    tx.setGasPayment([]);
+  }
+
+  const { amount } = transaction;
+  // When the stake is funded from the SIP-58 address balance, `tx.gas` is sized
+  // only for the gas budget, so we can't split the stake amount out of it.
+  // Resolve it via `coinWithBalance`, which the SDK turns into a FundsWithdrawal
+  // sized for the stake amount. Only split from `tx.gas` for coin-object-only accounts.
+  const stakeCoin = transferFromGasCoin
+    ? tx.splitCoins(tx.gas, [BigInt(amount.toFixed())])[0]
+    : coinWithBalance({ balance: BigInt(amount.toFixed()) })(tx);
+
+  tx.moveCall({
+    target: "0x3::sui_system::request_add_stake",
+    arguments: [
+      tx.object(SUI_SYSTEM_STATE_OBJECT_ID),
+      stakeCoin,
+      tx.pure.address(transaction.recipient),
+    ],
+  });
+
+  tx.setGasBudgetIfNotSet(ONE_SUI / 10);
+  return finalizeBuild(tx, client, withObjects);
+};
+
+const createTransactionForDelegate = (
+  context: SuiResolvedContext,
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+) =>
+  withTransport(context, {
+    graphql: api =>
+      buildDelegateBody(
+        address,
+        transaction,
+        withObjects,
+        makeSuiClientFromGraphQL(api, adapterTuning(context)),
+      ),
+    // Already a `ClientWithCoreApi`, so no adapter — only its throwing resolve plugin comes off.
+    grpc: api => buildDelegateBody(address, transaction, withObjects, withoutBuildSimulation(api)),
+  });
+
+const buildUndelegateBody = async (
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+  client: ClientWithCoreApi,
+) => {
+  const tx = new Transaction();
+  const sender = ensureAddressFormat(address);
+  tx.setSender(sender);
+
+  if ((await getSuiFundingModel(client, sender)).gasFromAddressBalance) {
+    tx.setGasPayment([]);
+  }
+
+  const { useAllAmount, amount } = transaction;
+
+  if (useAllAmount) {
+    tx.moveCall({
+      target: "0x3::sui_system::request_withdraw_stake",
+      arguments: [tx.object(SUI_SYSTEM_STATE_OBJECT_ID), tx.object(transaction.stakedSuiId!)],
+    });
+  } else {
+    const res = tx.moveCall({
+      target: "0x3::staking_pool::split",
+      arguments: [tx.object(transaction.stakedSuiId!), tx.pure.u64(amount.toString())],
+    });
+    tx.moveCall({
+      target: "0x3::sui_system::request_withdraw_stake",
+      arguments: [tx.object(SUI_SYSTEM_STATE_OBJECT_ID), res],
+    });
+  }
+
+  tx.setGasBudgetIfNotSet(ONE_SUI / 10);
+  return finalizeBuild(tx, client, withObjects);
+};
+
+const createTransactionForUndelegate = (
+  context: SuiResolvedContext,
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+) =>
+  withTransport(context, {
+    graphql: api =>
+      buildUndelegateBody(
+        address,
+        transaction,
+        withObjects,
+        makeSuiClientFromGraphQL(api, adapterTuning(context)),
+      ),
+    // Already a `ClientWithCoreApi`, so no adapter — only its throwing resolve plugin comes off.
+    grpc: api =>
+      buildUndelegateBody(address, transaction, withObjects, withoutBuildSimulation(api)),
+  });
+
+/**
+ * SIP-58 transfer builder:
+ *
+ * - **Native SUI**: when the account has only coin objects (no address balance), splits the
+ *   transfer out of `tx.gas`. When an address balance exists, resolves the transfer via
+ *   `coinWithBalance` (FundsWithdrawal from the address balance) while gas is paid from real
+ *   coin objects — see {@link getSuiFundingModel}.
+ *
+ * - **Non-SUI tokens**: first tries `getCoinsForAmount` (which may return fake
+ *   coins).  If no coin objects are available at all, falls back to
+ *   `coinWithBalance` which resolves the funds from the address balance
+ *   automatically (including FundsWithdrawal).
+ */
+const buildOthersBody = async (
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+  client: ClientWithCoreApi,
+) => {
+  const tx = new Transaction();
+  const sender = ensureAddressFormat(address);
+  tx.setSender(sender);
+
+  const { gasFromAddressBalance, transferFromGasCoin } = await getSuiFundingModel(client, sender);
+  if (gasFromAddressBalance) {
+    tx.setGasPayment([]);
+  }
+
+  if (transaction.coinType !== DEFAULT_COIN_TYPE) {
+    const requiredAmount = BigInt(transaction.amount.toFixed());
+    const coins = await getCoinsForAmount(client, sender, transaction.coinType, requiredAmount);
+    const collectedBalance = coins.reduce((sum, c) => sum + BigInt(c.balance), 0n);
+
+    if (coins.length > 0 && collectedBalance >= requiredAmount) {
+      const coinObjects = coins.map(coin => tx.object(coin.coinObjectId));
+
+      if (coinObjects.length > 1) {
+        tx.mergeCoins(coinObjects[0], coinObjects.slice(1));
+      }
+
+      const [coin] = tx.splitCoins(coinObjects[0], [BigInt(transaction.amount.toFixed())]);
+      tx.transferObjects([coin], transaction.recipient);
+    } else {
+      const coin = coinWithBalance({
+        type: transaction.coinType,
+        balance: BigInt(transaction.amount.toFixed()),
+      })(tx);
+      tx.transferObjects([coin], transaction.recipient);
+    }
+  } else if (transferFromGasCoin) {
+    const [coin] = tx.splitCoins(tx.gas, [BigInt(transaction.amount.toFixed())]);
+    tx.transferObjects([coin], transaction.recipient);
+  } else {
+    // SIP-58 native SUI path: the transfer is drawn from the address balance via
+    // `coinWithBalance` (a FundsWithdrawal sized for the transfer amount). Gas is paid from
+    // real coin objects when present (see `getSuiFundingModel`), so the transfer can consume
+    // the full address balance without the gas reservation overdrawing it.
+    const coin = coinWithBalance({
+      balance: BigInt(transaction.amount.toFixed()),
+    })(tx);
+    tx.transferObjects([coin], transaction.recipient);
+  }
+
+  return finalizeBuild(tx, client, withObjects);
+};
+
+const createTransactionForOthers = (
+  context: SuiResolvedContext,
+  address: string,
+  transaction: CreateExtrinsicArg,
+  withObjects: boolean,
+) =>
+  withTransport(context, {
+    graphql: api =>
+      buildOthersBody(
+        address,
+        transaction,
+        withObjects,
+        makeSuiClientFromGraphQL(api, adapterTuning(context)),
+      ),
+    // Already a `ClientWithCoreApi`, so no adapter — only its throwing resolve plugin comes off.
+    grpc: api => buildOthersBody(address, transaction, withObjects, withoutBuildSimulation(api)),
+  });
+
+const COIN_OBJECT_TYPE = /^0x0*2::coin::Coin<(.+)>$/;
+
+/** Short struct tag of the coin a `0x2::coin::Coin<T>` object holds, or undefined for any other object. */
+function coinTypeOf(objectType: string | undefined): string | undefined {
+  return objectType ? COIN_OBJECT_TYPE.exec(toShortStructTag(objectType))?.[1] : undefined;
+}
+
+/**
+ * Fetches the gas and owned input objects of a built transaction once, in the order
+ * `@mysten/ledger-signer` `getInputObjects` uses, and returns their BCS (for clear signing) with
+ * the distinct non-SUI coin types the transaction moves: `0x2::coin::Coin<T>` objects and
+ * `FundsWithdrawal` inputs drawn from the address balance, in short struct-tag form.
+ */
+async function fetchInputObjects(
+  tx: Transaction,
+  client: ClientWithCoreApi,
+): Promise<{ bcsObjects: Uint8Array[]; coinTypes: string[] }> {
+  const { inputs, gasData } = tx.getData();
+  const objectIds = [
+    ...(gasData.payment?.map(object => object.objectId) ?? []),
+    ...inputs.flatMap(input =>
+      input.$kind === "Object" && input.Object.$kind === "ImmOrOwnedObject"
+        ? [input.Object.ImmOrOwnedObject.objectId]
+        : [],
+    ),
+  ];
+
+  const bcsObjects: Uint8Array[] = [];
+  const types = new Set<string>();
+  if (objectIds.length > 0) {
+    const { objects } = await client.core.getObjects({ objectIds, include: { objectBcs: true } });
+    for (const object of objects) {
+      if (object instanceof Error) continue;
+      if (object.objectBcs) bcsObjects.push(object.objectBcs);
+      const coinType = coinTypeOf(object.type);
+      if (coinType) types.add(coinType);
+    }
+  }
+
+  for (const input of inputs) {
+    if (input.$kind === "FundsWithdrawal") {
+      types.add(toShortStructTag(input.FundsWithdrawal.typeArg.Balance));
+    }
+  }
+
+  types.delete(DEFAULT_COIN_TYPE);
+  return { bcsObjects, coinTypes: [...types] };
+}
+
+/**
+ * Builds a transaction that a dApp supplied, resolving only the fields it left unset (gas price,
+ * budget and payment, object versions). Commands and any gas data already set are kept as is.
+ * Also returns the input objects' BCS for clear signing and the non-SUI coin types it moves,
+ * both from a single object fetch.
+ */
+export const buildRawTransaction = (
+  context: SuiResolvedContext,
+  tx: Transaction,
+): Promise<{ serialized: Uint8Array; bcsObjects: Uint8Array[]; coinTypes: string[] }> => {
+  const build = async (client: ClientWithCoreApi) => {
+    const serialized = await tx.build({ client });
+    return { serialized, ...(await fetchInputObjects(tx, client)) };
+  };
+  return withTransport(context, {
+    graphql: api => build(makeSuiClientFromGraphQL(api, adapterTuning(context))),
+    grpc: api => build(withoutBuildSimulation(api)),
+  });
+};
+
+/**
+ * Performs a dry run of a transaction to estimate gas costs and fees.
+ *
+ * Post SIP-58: when the sender has no SUI coin objects (only address-level
+ * balance), `createTransaction` sets `gasPayment` to `[]`, signalling the
+ * network to source gas via `FundsWithdrawal`.  The dry-run endpoint handles
+ * this transparently, so fee estimation works for both coin-object and
+ * address-balance funding models.
+ */
+export const paymentInfo = async (
+  context: SuiResolvedContext,
+  sender: string,
+  fakeTransaction: TransactionType,
+) => {
+  const { unsigned: txb } = await createTransaction(context, sender, fakeTransaction, false);
+  return withTransport(context, {
+    graphql: async api => {
+      try {
+        const sim = await simulateTransactionGraphQL(api, txb);
+        const fees =
+          BigInt(sim.computationCost) + BigInt(sim.storageCost) - BigInt(sim.storageRebate);
+        return { gasBudget: sim.gasBudget, totalGasUsed: fees, fees };
+      } catch (error) {
+        throw mapDryRunError(error);
+      }
+    },
+    grpc: async api => {
+      try {
+        const sim = await simulateTransactionGrpc(api, txb);
+        const fees =
+          BigInt(sim.computationCost) + BigInt(sim.storageCost) - BigInt(sim.storageRebate);
+        return { gasBudget: sim.gasBudget, totalGasUsed: fees, fees };
+      } catch (error) {
+        throw mapDryRunError(error);
+      }
+    },
+  });
+};
+
+/**
+ * Narrow public shape: `digest` + `effects.status`. GraphQL's
+ * `executeTransaction` mutation returns only this subset. Anyone needing
+ * post-finality state (events, balanceChanges, gasUsed) should poll
+ * `transaction(digest:)` after broadcast.
+ */
+export type ExecuteTransactionBlockResult = {
+  digest: string;
+  effects: { status: { status: "success" | "failure"; error?: string } };
+};
+
+const toExecuteResult = (
+  digest: string,
+  status: "success" | "failure",
+  error?: string,
+): ExecuteTransactionBlockResult => ({
+  digest,
+  effects: { status: { status, ...(error ? { error } : {}) } },
+});
+
+export const executeTransactionBlock = async (
+  context: SuiResolvedContext,
+  params: SuiExecuteTransactionParams,
+): Promise<ExecuteTransactionBlockResult> =>
+  withTransport(context, {
+    graphql: async api => {
+      const signatures = Array.isArray(params.signature) ? params.signature : [params.signature];
+      const r = await executeTransactionGraphQL(api, params.transactionBlock, signatures);
+      if (r.status === null) {
+        return toExecuteResult(r.digest, "failure", "missing effects in broadcast response");
+      }
+      const status = r.status === "SUCCESS" ? "success" : "failure";
+      return toExecuteResult(r.digest, status, status === "failure" ? r.error : undefined);
+    },
+    grpc: async api => {
+      const signatures = Array.isArray(params.signature) ? params.signature : [params.signature];
+      const r = await executeTransactionGrpc(api, params.transactionBlock, signatures);
+      if (!r.status) {
+        return toExecuteResult(r.digest, "failure", "missing effects in broadcast response");
+      }
+      return toExecuteResult(r.digest, r.status, r.error);
+    },
+  });
+
+export const toStakes = (address: string, delegation: DelegatedStake): Stake[] =>
+  delegation.stakes.map(stake => {
+    const { deposited, rewarded } = toStakeAmounts(stake);
+    return {
+      uid: stake.stakedSuiId,
+      address: address,
+      delegate: delegation.validatorAddress,
+      state: toStakeState(stake.status),
+      asset: { type: "native" },
+      amount: deposited + rewarded,
+      amountDeposited: deposited,
+      amountRewarded: rewarded,
+      actions: [],
+      details: {
+        activeEpoch: Number(stake.stakeActiveEpoch),
+        requestEpoch: Number(stake.stakeRequestEpoch),
+      },
+    };
+  });
+
+export const toStakeState = (status: "Pending" | "Active" | "Unstaked"): StakeState => {
+  switch (status) {
+    case "Pending":
+      return "activating";
+    case "Active":
+      return "active";
+    case "Unstaked":
+      return "inactive";
+  }
+};
+
+export const toStakeAmounts = (stake: StakeObject): { deposited: bigint; rewarded: bigint } => {
+  switch (stake.status) {
+    case "Pending":
+      return { deposited: BigInt(stake.principal), rewarded: 0n };
+    case "Active":
+      return {
+        deposited: BigInt(stake.principal),
+        rewarded: BigInt(stake.estimatedReward),
+      };
+    case "Unstaked":
+      return { deposited: BigInt(stake.principal), rewarded: 0n }; // note: we lose reward information in unstaked state here
+  }
+};
+
+/**
+ * Active validator set with APY. Neither transport has a server-side APY, so both derive it
+ * client-side from pool exchange rates — see {@link getValidatorsGraphQL} and
+ * {@link getValidatorsGrpc}.
+ */
+export const getValidators = (context: SuiResolvedContext): Promise<SuiValidator[]> =>
+  withTransport(context, {
+    graphql: api => getValidatorsGraphQL(api, context),
+    grpc: api => getValidatorsGrpc(api, context),
+  });

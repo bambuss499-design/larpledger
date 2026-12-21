@@ -1,0 +1,13 @@
+{
+  "name": "@ledgerhq/ui",
+  "private": true,
+  "version": "0.6.0",
+  "devDependencies": {
+    "@ledgerhq/icons-ui": "workspace:^",
+    "@ledgerhq/native-ui": "workspace:^",
+    "@ledgerhq/react-ui": "workspace:^",
+    "@ledgerhq/ui-shared": "workspace:^",
+    "cross-env": "catalog:",
+    "lint-staged": "14.0.1"
+  }
+}

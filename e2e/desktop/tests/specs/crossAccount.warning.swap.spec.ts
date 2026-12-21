@@ -1,0 +1,76 @@
+import { SwapProvider } from "@ledgerhq/live-e2e-shared/enum/Provider";
+import { Team } from "@ledgerhq/live-e2e-shared/enum/Team";
+import test from "tests/fixtures/common";
+import { performSwapUntilQuoteSelectionStep, setupEnv } from "tests/utils/swapUtils";
+import { keepRunningProviders } from "@ledgerhq/live-e2e-shared/swap";
+import { Account, TokenAccount } from "@ledgerhq/live-e2e-shared/enum/Account";
+import { Swap } from "@ledgerhq/live-e2e-shared/models/Swap";
+import { liveDataWithAddressCommand } from "@ledgerhq/live-e2e-shared/cliCommandsUtils";
+import { DEVICE_TAGS } from "tests/utils/tagsUtils";
+
+const dexProviders = [SwapProvider.ONE_INCH];
+const fromAccount = TokenAccount.ETH_USDT_1;
+const toAccount = Account.ETH_3;
+
+test.describe("Swap - cross account warning", () => {
+  setupEnv();
+
+  test.use({
+    teamOwner: Team.SWAP,
+
+    cliCommandsOnApp: [
+      [
+        {
+          app: fromAccount.currency.speculosApp,
+          cmd: liveDataWithAddressCommand(fromAccount),
+        },
+        {
+          app: toAccount.currency.speculosApp,
+          cmd: liveDataWithAddressCommand(toAccount),
+        },
+      ],
+      { scope: "test" },
+    ],
+  });
+
+  test(
+    `[${fromAccount.currency.testLabel}-${toAccount.currency.testLabel}] - Swap cross account warning with 1inch`,
+    {
+      tag: [...DEVICE_TAGS, "@ethereum", "@family-evm"],
+      annotation: [
+        {
+          type: "TMS",
+          description: "B2CQA-4013",
+        },
+      ],
+    },
+    async ({ app }) => {
+      const healthyProviders = await keepRunningProviders({
+        eligibleProviders: dexProviders,
+        accountFrom: fromAccount,
+        accountTo: toAccount,
+      });
+      test.skip(
+        healthyProviders.length === 0,
+        "All DEX providers are currently down — skipping cross-account warning check",
+      );
+
+      const minAmount = await app.swap.getMinimumAmount({
+        accountFrom: fromAccount,
+        accountTo: toAccount,
+      });
+      const swap = new Swap({
+        accountToDebit: fromAccount,
+        accountToCredit: toAccount,
+        amount: minAmount,
+      });
+      const errorMessage =
+        "Cross-account swaps are not currently supported. Please ensure your sending and receiving accounts are the same.";
+      await performSwapUntilQuoteSelectionStep({ app, swap, minAmount });
+      for (const provider of healthyProviders) {
+        await app.swap.selectSpecificProvider(provider);
+        await app.swap.verifySwapCrossAccountErrorMessageIsCorrect(errorMessage);
+      }
+    },
+  );
+});

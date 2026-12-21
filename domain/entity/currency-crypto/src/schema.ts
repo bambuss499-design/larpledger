@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { UnitSchema } from "@domain/entity-currency-unit";
+import { ExplorerViewSchema } from "./schema.internals";
+
+/** Opaque identifier for a crypto currency (e.g. `"bitcoin"`, `"ethereum"`). Non-empty string. */
+export const CryptoCurrencyIdSchema = z.string().min(1).brand<"CryptoCurrencyId">();
+
+/**
+ * Canonical Zod-first schema for a crypto currency entity.
+ *
+ * Written from scratch — does **not** derive from the legacy currency types.
+ * TS types are derived via `z.infer<>`. The legacy types become adapters during
+ * migration and will be deleted once all consumers are rewired.
+ *
+ * @see {@link CryptoCurrency} for the inferred TypeScript type.
+ */
+export const CryptoCurrencySchema = z.object({
+  /** Discriminant for the currency union — always `"CryptoCurrency"`. */
+  type: z.literal("CryptoCurrency"),
+  /** Unique opaque id (e.g. `"bitcoin"`, `"ethereum"`). */
+  id: CryptoCurrencyIdSchema,
+  /** Human-readable display name (e.g. `"Bitcoin"`). */
+  name: z.string(),
+  /** Ticker used in exchanges and countervalue APIs (e.g. `"BTC"`). */
+  ticker: z.string(),
+  /**
+   * Ordered list of display units. By convention `units[0]` is the default
+   * (highest magnitude) unit. Must contain at least one entry.
+   */
+  units: z.array(UnitSchema).min(1),
+  /** Optional currency symbol (e.g. `"Ƀ"`). Not all currencies have one. */
+  symbol: z.string().optional(),
+  /** Search keywords (e.g. `["btc", "bitcoin"]`). */
+  keywords: z.array(z.string()).optional(),
+  /** Id of the currency this was forked from (e.g. `"bitcoin"` for Bitcoin Cash). */
+  forkedFrom: z.string().optional(),
+  /** App name as shown in Ledger Manager (e.g. `"Bitcoin"`). */
+  managerAppName: z.string(),
+  /**
+   * SLIP-44 coin type. Not guaranteed unique across currencies
+   * (e.g. testnets share the mainnet coin type).
+   */
+  coinType: z.number().int(),
+  /** URI scheme used when formatting payment URIs (e.g. `"bitcoin"`). */
+  scheme: z.string(),
+  /** Brand color used in the UI (hex, e.g. `"#FBAE41"`). */
+  color: z.string(),
+  /** Coin family grouping (e.g. `"bitcoin"`, `"ethereum"`, `"evm"`). */
+  family: z.string(),
+  /** Approximate time between blocks in seconds. */
+  blockAvgTime: z.number().int().optional(),
+  /** `true` if the coin supports SegWit (P2SH-P2WPKH). */
+  supportsSegwit: z.boolean().optional(),
+  /** `true` if the coin supports native SegWit (bech32 / P2WPKH). */
+  supportsNativeSegwit: z.boolean().optional(),
+  /** If set, this is a testnet for the currency with this id. */
+  isTestnetFor: z.string().optional(),
+  /** One or more blockchain explorer URL templates. */
+  explorerViews: z.array(ExplorerViewSchema),
+  /** Token standards supported by this chain (e.g. `["erc20"]`). */
+  tokenTypes: z.array(z.string()).optional(),
+});
+
+/** A crypto currency id, inferred from {@link CryptoCurrencyIdSchema}. */
+export type CryptoCurrencyId = z.infer<typeof CryptoCurrencyIdSchema>;
+/** A crypto currency entity, inferred from {@link CryptoCurrencySchema}. */
+export type CryptoCurrency = z.infer<typeof CryptoCurrencySchema>;
+/** Explorer view value object, inferred from {@link ExplorerViewSchema}. */
+export type ExplorerView = z.infer<typeof ExplorerViewSchema>;

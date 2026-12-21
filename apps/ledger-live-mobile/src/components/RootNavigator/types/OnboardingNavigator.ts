@@ -1,0 +1,98 @@
+import { DeviceModelId } from "@ledgerhq/types-devices";
+import { NavigatorScreenParams } from "@react-navigation/native";
+
+import { NavigatorName, ScreenName } from "~/const";
+import { AnalyticsOptInPromptNavigatorParamList } from "./AnalyticsOptInPromptNavigator";
+import { LandingPagesNavigatorParamList } from "./LandingPagesNavigator";
+import { DeviceSelectionNavigatorParamsList } from "LLM/features/DeviceSelection/types";
+import { AddAccountsNavigatorParamList } from "./AddAccountsNavigator";
+import { CommonAddAccountNavigatorParamsList } from "./BaseNavigator";
+
+export type OnboardingPreQuizModalNavigatorParamList = {
+  [ScreenName.OnboardingPreQuizModal]: { onNext?: () => void };
+};
+
+export type OnboardingEntrySource =
+  | "portfolio"
+  | "lazy_onboarding"
+  | "my_wallet_empty"
+  | "my_wallet_add";
+
+export type OnboardingNavigatorParamList = {
+  [ScreenName.OnboardingWelcome]: undefined;
+  [ScreenName.OnboardingPostWelcomeSelection]: {
+    userHasDevice: boolean;
+    source?: OnboardingEntrySource;
+  };
+  [ScreenName.OnboardingNotificationsOptIn]: undefined;
+  [ScreenName.OnboardingWelcomeBack]: undefined;
+  [NavigatorName.DeviceSelection]?: Partial<
+    NavigatorScreenParams<DeviceSelectionNavigatorParamsList>
+  >;
+  [NavigatorName.AddAccounts]?: Partial<NavigatorScreenParams<AddAccountsNavigatorParamList>> &
+    CommonAddAccountNavigatorParamsList;
+  [ScreenName.OnboardingLanguage]: undefined;
+  [ScreenName.OnboardingTermsOfUse]: undefined;
+  /**
+   * Set when the user taps "I don't see my device".
+   * This list must not start Bluetooth pairing.
+   */
+  [ScreenName.OnboardingDeviceSelection]: { missingDevice?: boolean } | undefined;
+  [ScreenName.OnboardingUseCase]: { deviceModelId: DeviceModelId };
+  [NavigatorName.OnboardingPreQuiz]: NavigatorScreenParams<OnboardingPreQuizModalNavigatorParamList>;
+  [ScreenName.OnboardingModalSetupNewDevice]: { deviceModelId: DeviceModelId };
+  [ScreenName.OnboardingSetupDeviceInformation]: undefined;
+  [ScreenName.OnboardingModalSetupSecureRecovery]: undefined;
+  [ScreenName.OnboardingGeneralInformation]: undefined;
+  [ScreenName.OnboardingBluetoothInformation]: undefined;
+  [ScreenName.OnboardingProtectionConnectionInformation]: undefined;
+  [ScreenName.OnboardingSetNewDevice]: { deviceModelId: DeviceModelId };
+  [ScreenName.OnboardingRecoveryPhrase]: {
+    deviceModelId: DeviceModelId;
+    showSeedWarning?: boolean;
+  };
+  [ScreenName.OnboardingInfoModal]: {
+    sceneInfoKey: string;
+  };
+  [ScreenName.OnboardingPairNew]: {
+    deviceModelId?: DeviceModelId;
+    next?: ScreenName.OnboardingProtectFlow;
+    showSeedWarning?: boolean;
+    isProtectFlow?: boolean;
+    fromAccessExistingWallet?: boolean;
+    /** A read-only user still goes to post-onboarding after pairing an existing wallet. */
+    resetPostOnboardingRedirect?: boolean;
+    isRestoreSeed?: boolean;
+  };
+  [ScreenName.OnboardingSecureYourCrypto]: {
+    deviceModelId?: DeviceModelId;
+  };
+  [ScreenName.OnboardingFundSuccess]: {
+    receiveFlowSuccess: boolean;
+    deviceModelId?: DeviceModelId;
+  };
+  [ScreenName.OnboardingProtectFlow]: {
+    deviceModelId: DeviceModelId;
+  };
+  [ScreenName.OnboardingImportAccounts]:
+    | {
+        deviceModelId?: DeviceModelId;
+      }
+    | undefined;
+  [NavigatorName.PasswordAddFlow]: undefined;
+  [ScreenName.OnboardingQuiz]: {
+    deviceModelId: DeviceModelId;
+  };
+  [ScreenName.OnboardingQuizFinal]: {
+    success: boolean;
+    deviceModelId: DeviceModelId;
+  };
+  // Undefined when opened from the ledgerlive://sync-onboarding deep link
+  [ScreenName.OnboardingBleDevicePairingFlow]:
+    | {
+        filterByDeviceModelId: DeviceModelId;
+      }
+    | undefined;
+  [NavigatorName.AnalyticsOptInPrompt]: NavigatorScreenParams<AnalyticsOptInPromptNavigatorParamList>;
+  [NavigatorName.LandingPages]: NavigatorScreenParams<LandingPagesNavigatorParamList>;
+};

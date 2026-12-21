@@ -1,0 +1,52 @@
+import { ParamListBase } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { useEffect } from "react";
+import { BehaviorSubject } from "rxjs";
+
+export type BehaviorSubjectType<T = unknown> = ((..._: T[]) => void) | undefined;
+
+export const lockSubject = new BehaviorSubject<boolean>(false);
+export const exposedManagerNavLockCallback = new BehaviorSubject<
+  BehaviorSubjectType<{
+    type: string;
+    payload?: object;
+    source?: string;
+    target?: string;
+  }>
+>(undefined);
+
+/** use Effect to trigger lock navigation updates and callback to retrieve catched navigation actions */
+export const useLockNavigation = (
+  when: boolean,
+  callback: (action: {
+    type: string;
+    payload?: object;
+    source?: string;
+    target?: string;
+  }) => void = () => {
+    /* ignore */
+  },
+  navigation: NativeStackNavigationProp<ParamListBase>,
+) => {
+  useEffect(() => {
+    exposedManagerNavLockCallback.next(when ? callback : undefined);
+    lockSubject.next(when);
+    const listenerCleanup = navigation.addListener("beforeRemove", e => {
+      if (!when) {
+        // If we don't have unsaved changes, then we don't need to do anything
+        return;
+      }
+
+      // Prevent default behavior of leaving the screen
+      e.preventDefault();
+
+      callback(e.data.action);
+    });
+
+    return () => {
+      lockSubject.next(false);
+      exposedManagerNavLockCallback.next(undefined);
+      listenerCleanup();
+    };
+  }, [callback, navigation, when]);
+};

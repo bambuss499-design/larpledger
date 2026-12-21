@@ -1,0 +1,56 @@
+import React, { useCallback, useMemo } from "react";
+import { useDispatch, useSelector } from "LLD/hooks/redux";
+import { useTranslation } from "react-i18next";
+import { setTheme } from "~/renderer/actions/settings";
+import { userThemeSelector } from "~/renderer/reducers/settings";
+import Select from "~/renderer/components/Select";
+import { Track } from "@shared/analytics-react";
+
+type ThemeSelectOption = {
+  value: string | null;
+  label: string;
+};
+const themes = ["light", "dark"] as const;
+const ThemeSelect = () => {
+  const dispatch = useDispatch();
+  const theme = useSelector(userThemeSelector);
+  const { t } = useTranslation();
+
+  const avoidEmptyValue = (theme?: ThemeSelectOption | null) => theme && handleChangeTheme(theme);
+
+  const handleChangeTheme = useCallback(
+    (theme: ThemeSelectOption) => {
+      dispatch(setTheme(theme.value));
+    },
+    [dispatch],
+  );
+  const options = useMemo(() => {
+    const xs: ThemeSelectOption[] = [
+      {
+        value: null,
+        label: t("theme.system"),
+      },
+    ];
+    return xs.concat(
+      themes.map(key => ({
+        value: key,
+        label: t(`theme.${key}`),
+      })),
+    );
+  }, [t]);
+  const currentTheme = options.find(option => option.value === theme);
+  return (
+    <>
+      <Track onUpdate event="ThemeSelect" currentTheme={theme} />
+      <Select
+        small
+        minWidth={260}
+        isSearchable={false}
+        onChange={avoidEmptyValue}
+        value={currentTheme}
+        options={options}
+      />
+    </>
+  );
+};
+export default ThemeSelect;

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "declaration": true,
+    "target": "esnext",
+    "noEmit": false,
+    "jsx": "react-jsx",
+    "types": ["react", "react-native"],
+    "rootDir": "./src",
+    "outDir": "./lib",
+    "customConditions": []
+  },
+  "include": ["src/**/*"]
+}

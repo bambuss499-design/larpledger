@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "experimentalDecorators": true,
+    "types": ["node", "jest"],
+    "paths": {
+      "@e2e/*": ["./*"]
+    }
+  },
+  "include": ["./types", "./**/*.ts"],
+  "exclude": ["**/node_modules/**", "**/*.js"]
+}

@@ -1,0 +1,363 @@
+/**
+ * Deeplink Security Validation Module
+ *
+ * This module provides secure validation for deeplink parameters to prevent
+ * injection attacks, phishing attempts, and other security vulnerabilities.
+ */
+
+import { DdRum, ErrorSource } from "@datadog/mobile-react-native";
+import { parseLedgerAssetPath, type LedgerAssetPath } from "@ledgerhq/asset-detail";
+import { validateUrl } from "@ledgerhq/live-common/wallet-api/validation/validateUrl";
+import { parseMarketListCategory } from "@ledgerhq/live-common/market/utils/category";
+import { parseLargeMoverLedgerIds } from "LLM/features/LandingPages/screens/LargeMoverLandingPage/utils/parseLargeMoverLedgerIds";
+import { isDatadogEnabled } from "../../datadog";
+import type { MarketListCategory, OptionMetadata } from "../../reducers/types";
+
+// Maximum allowed lengths for string parameters
+const MAX_MESSAGE_LENGTH = 700;
+const MAX_TITLE_LENGTH = 100;
+const MAX_LABEL_LENGTH = 50;
+
+// Valid action types for earn deeplinks
+export enum EarnDeeplinkAction {
+  INFO_MODAL = "info-modal",
+  MENU_MODAL = "menu-modal",
+  PROTOCOL_INFO_MODAL = "protocol-info-modal",
+  GET_FUNDS = "get-funds",
+  GO_BACK = "go-back",
+  STAKE = "stake",
+  STAKE_ACCOUNT = "stake-account",
+  SIMULATE = "simulate",
+}
+
+export interface ValidatedEarnInfoModal {
+  message: string;
+  messageTitle: string;
+  learnMoreLink: string;
+}
+
+export interface ValidatedEarnDepositScreen {
+  cryptoAssetId?: string;
+  accountId?: string;
+  protocolId?: string;
+}
+
+export interface ValidatedEarnMenuModal {
+  title: string;
+  options: Array<{
+    label: string;
+    metadata: OptionMetadata;
+  }>;
+}
+
+/**
+ * Sanitizes a string by removing potentially dangerous characters
+ */
+function sanitizeString(input: string, maxLength: number): string {
+  if (!input || typeof input !== "string") {
+    return "";
+  }
+
+  // Remove HTML tags, scripts, and other potentially dangerous content
+  const sanitized = input
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+    .replace(/<[^>]+>/g, "") // Remove HTML tags
+    .replace(/javascript:/gi, "") // Remove javascript: protocol
+    .replace(/data:/gi, "") // Remove data: protocol
+    .replace(/vbscript:/gi, "") // Remove vbscript: protocol
+    .trim();
+
+  return sanitized.slice(0, maxLength);
+}
+
+/**
+ * The host of a link, for security events: its path and query can carry user data, and the deeplink
+ * text is sent to Datadog.
+ */
+function hostOf(link: string): string | undefined {
+  try {
+    return new URL(link).host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Safely parses JSON with validation
+ */
+function safeJsonParse<T>(jsonString: string, validator: (obj: unknown) => obj is T): T | null {
+  if (!jsonString || typeof jsonString !== "string") {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(jsonString);
+
+    if (validator(parsed)) {
+      return parsed;
+    }
+
+    logSecurityEvent("invalid_json", {
+      reason: "validation_failed",
+      json_length: jsonString.length,
+    });
+    return null;
+  } catch (error) {
+    logSecurityEvent("invalid_json", {
+      reason: "parse_error",
+      json_length: jsonString.length,
+      error_name: error instanceof Error ? error.name : typeof error,
+    });
+    return null;
+  }
+}
+
+/**
+ * Helper function to safely get a property from an object without type assertions
+ */
+function getProperty(obj: unknown, key: string): unknown {
+  if (typeof obj !== "object" || obj === null) {
+    return undefined;
+  }
+
+  // Use Reflect.get to avoid type assertions
+  return Reflect.get(obj, key);
+}
+
+/**
+ * Type guard to check if an object has the expected option structure
+ */
+function isValidOption(item: unknown): item is { label: string; metadata: OptionMetadata } {
+  if (typeof item !== "object" || item === null) {
+    return false;
+  }
+
+  const labelValue = getProperty(item, "label");
+  const metadataValue = getProperty(item, "metadata");
+
+  // Validate label
+  if (typeof labelValue !== "string" || labelValue.length > MAX_LABEL_LENGTH) {
+    return false;
+  }
+
+  // Validate metadata structure
+  if (typeof metadataValue !== "object" || metadataValue === null) {
+    return false;
+  }
+
+  return isValidMetadata(metadataValue);
+}
+
+/**
+ * Type guard to check if an object is valid OptionMetadata
+ */
+function isValidMetadata(obj: unknown): obj is OptionMetadata {
+  if (typeof obj !== "object" || obj === null) {
+    return false;
+  }
+
+  const button = getProperty(obj, "button");
+  const liveApp = getProperty(obj, "live_app");
+  const flow = getProperty(obj, "flow");
+  const link = getProperty(obj, "link");
+
+  // Check required fields
+  if (typeof button !== "string" || typeof liveApp !== "string" || typeof flow !== "string") {
+    return false;
+  }
+
+  // Check optional link field with URL validation
+  if (link !== undefined) {
+    if (link !== null && typeof link !== "string") {
+      return false;
+    }
+
+    // Apply URL validation if link is provided and not null
+    if (typeof link === "string") {
+      const validatedLink = validateUrl(link);
+      if (!validatedLink) {
+        logSecurityEvent("validation_failed", {
+          reason: "invalid_metadata_link",
+          link_host: hostOf(link),
+        });
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Validates if an object is a valid options array for menu modal
+ */
+function isValidOptionsArray(
+  obj: unknown,
+): obj is Array<{ label: string; metadata: OptionMetadata }> {
+  if (!Array.isArray(obj)) {
+    return false;
+  }
+
+  // Limit array size to prevent DoS
+  if (obj.length > 10) {
+    return false;
+  }
+
+  return obj.every(isValidOption);
+}
+
+/**
+ * Validates earn info modal parameters
+ */
+export function validateEarnInfoModal(
+  message: string | null,
+  messageTitle: string | null,
+  learnMoreLink: string | null,
+): ValidatedEarnInfoModal | null {
+  const sanitizedMessage = sanitizeString(message || "", MAX_MESSAGE_LENGTH);
+  const sanitizedTitle = sanitizeString(messageTitle || "", MAX_TITLE_LENGTH);
+  const validatedUrl = validateUrl(learnMoreLink || "");
+
+  // Reject if all fields are empty or if URL validation failed and was provided
+  if (!sanitizedMessage && !sanitizedTitle && !validatedUrl) {
+    return null;
+  }
+
+  // If learnMoreLink was provided but validation failed, reject the entire request
+  if (learnMoreLink && !validatedUrl) {
+    return null;
+  }
+
+  return {
+    message: sanitizedMessage,
+    messageTitle: sanitizedTitle,
+    learnMoreLink: validatedUrl,
+  };
+}
+
+export function validateEarnDepositScreen(
+  cryptoAssetId?: string,
+  accountId?: string,
+  protocolId?: string,
+): ValidatedEarnDepositScreen {
+  const sanitizedProtocolId = sanitizeString(protocolId || "", MAX_TITLE_LENGTH);
+
+  return {
+    cryptoAssetId: sanitizeString(cryptoAssetId || "", MAX_TITLE_LENGTH),
+    accountId: sanitizeString(accountId || "", MAX_TITLE_LENGTH),
+    ...(sanitizedProtocolId && { protocolId: sanitizedProtocolId }),
+  };
+}
+
+export function validateLargeMoverLedgerIds(ledgerIds: string | null): string | null {
+  if (!ledgerIds || ledgerIds.trim() === "") {
+    return null;
+  }
+  const unique = parseLargeMoverLedgerIds(ledgerIds);
+  return unique.length ? unique.join(",") : null;
+}
+
+export type ValidatedMarketAssetPath = LedgerAssetPath;
+
+export function validateMarketAssetPath(pathname: string | null): ValidatedMarketAssetPath | null {
+  return parseLedgerAssetPath(pathname);
+}
+
+export function validateMarketListCategory(
+  category: string | null,
+): MarketListCategory | undefined {
+  return parseMarketListCategory(category);
+}
+
+/**
+ * Validates earn menu modal parameters
+ */
+export function validateEarnMenuModal(
+  title: string | null,
+  options: string | null,
+): ValidatedEarnMenuModal | null {
+  const sanitizedTitle = sanitizeString(title || "", MAX_TITLE_LENGTH);
+
+  if (!options) {
+    return null;
+  }
+
+  const parsedOptions = safeJsonParse(options, isValidOptionsArray);
+
+  if (!parsedOptions) {
+    return null;
+  }
+
+  // Sanitize option labels
+  const sanitizedOptions = parsedOptions.map(option => ({
+    label: sanitizeString(option.label, MAX_LABEL_LENGTH),
+    metadata: option.metadata,
+  }));
+
+  return {
+    title: sanitizedTitle,
+    options: sanitizedOptions,
+  };
+}
+
+const VALID_EARN_ACTIONS = new Set<string>([
+  EarnDeeplinkAction.INFO_MODAL,
+  EarnDeeplinkAction.MENU_MODAL,
+  EarnDeeplinkAction.PROTOCOL_INFO_MODAL,
+  EarnDeeplinkAction.GET_FUNDS,
+  EarnDeeplinkAction.GO_BACK,
+  EarnDeeplinkAction.STAKE,
+  EarnDeeplinkAction.STAKE_ACCOUNT,
+  EarnDeeplinkAction.SIMULATE,
+]);
+
+/**
+ * Type guard to check if a string is a valid EarnDeeplinkAction
+ */
+function isValidEarnAction(action: string): action is EarnDeeplinkAction {
+  return VALID_EARN_ACTIONS.has(action);
+}
+
+/**
+ * Validates earn deeplink action type
+ */
+export function validateEarnAction(action: string | null): EarnDeeplinkAction | null {
+  if (!action || typeof action !== "string") {
+    return null;
+  }
+
+  const normalizedAction = action.toLowerCase().trim();
+
+  if (isValidEarnAction(normalizedAction)) {
+    return normalizedAction;
+  }
+
+  return null;
+}
+
+/**
+ * Logs security events for monitoring
+ */
+export function logSecurityEvent(
+  eventType: "validation_failed" | "malicious_url" | "invalid_json" | "blocked_action",
+  details: Record<string, unknown>,
+): void {
+  const eventData = {
+    event_type: eventType,
+    timestamp: new Date().toISOString(),
+    ...details,
+  };
+
+  // Track security events in Datadog if enabled
+  if (isDatadogEnabled) {
+    DdRum.addError(
+      `Deeplink security event: ${eventType}`,
+      ErrorSource.SOURCE,
+      "", // No stacktrace for security events
+      {
+        deeplink_security: eventData,
+        security_event: eventType,
+      },
+    );
+  }
+}

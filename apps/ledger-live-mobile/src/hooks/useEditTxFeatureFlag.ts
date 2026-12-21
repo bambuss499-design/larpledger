@@ -1,0 +1,24 @@
+import { getMainAccount } from "@ledgerhq/ledger-wallet-framework/account/helpers";
+import { useFeature } from "@features/platform-feature-flags";
+import type { Account, AccountLike } from "@ledgerhq/types-live";
+
+type SupportedEditTxFeature = "editBitcoinTx" | "editEvmTx";
+
+type Props = {
+  featureKey: SupportedEditTxFeature;
+  account: AccountLike;
+  parentAccount: Account | null | undefined;
+};
+
+export function useEditTxFeatureFlag({ featureKey, account, parentAccount }: Props) {
+  const { enabled, params } = useFeature(featureKey) ?? {};
+  const mainAccount = getMainAccount(account, parentAccount);
+  const isCurrencySupported = Boolean(
+    params?.supportedCurrencyIds?.includes(mainAccount.currency.id),
+  );
+
+  return {
+    isEditTxEnabled: Boolean(enabled),
+    isCurrencySupported,
+  };
+}

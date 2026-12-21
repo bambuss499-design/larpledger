@@ -1,0 +1,9 @@
+{
+  "extends": ["@support/tsconfig/lib-react", "@support/tsconfig/lib/esm"],
+  "compilerOptions": {
+    "paths": {
+      "*": ["./*"]
+    },
+    "types": ["node", "jest", "@testing-library/jest-dom"]
+  }
+}

@@ -1,0 +1,49 @@
+// Constants for the GraphQL transport and SUI network tests.
+// Server-side limits come from the live query:
+//   curl -s -X POST -H 'Content-Type: application/json' \
+//     https://graphql.mainnet.sui.io/graphql \
+//     -d '{"query":"{ serviceConfig { maxQueryPayloadSize maxQueryNodes maxOutputNodes } }"}'
+
+/** Public mainnet GraphQL endpoint — default for the transport, shared by tests. */
+export const GRAPHQL_MAINNET_URL = "https://graphql.mainnet.sui.io/graphql";
+
+/**
+ * Synthetic address that never holds balances or stakes. Exercises
+ * the empty / zero-result paths where REST and GraphQL pagination
+ * semantics tend to diverge silently.
+ */
+export const ACCOUNT_EMPTY = "0xdead00000000000000000000000000000000000000000000000000000000beef";
+
+/**
+ * One retry suffices: the only meaningful recovery is restart-from-
+ * page-1, and a second expiry means the call can't make progress.
+ */
+export const MAX_CURSOR_RETRIES = 1;
+
+/** Page size for `STAKED_SUI_OBJECTS_BY_OWNER` — matches server default. */
+export const STAKES_PAGE_SIZE = 50;
+
+/** Per-page transaction cap for `BLOCK_BY_SEQUENCE` — server enforces ≤50. */
+export const BLOCK_TXS_PAGE_SIZE = 50;
+
+/** Per-tx event cap for `TRANSACTIONS_BY_AFFECTED_ADDRESS`, `BLOCK_BY_SEQUENCE`, `STAKING_EVENTS_BY_DIGEST`. */
+export const EVENTS_PAGE_SIZE = 50;
+
+/**
+ * Per-batch chunk for `fetchExchangeRatesBatched`. Bound by SUI's
+ * undocumented limits (~5000 B payload); each alias ≈ 250 B → 15 ≈ 3.5 KB.
+ */
+export const RATE_BATCH_CHUNK_SIZE = 15;
+
+// Aliases of `CHECKPOINT_DIGESTS_50`.
+export const CHECKPOINT_DIGEST_BATCH_SIZE = 50;
+
+// Request body cap of the Ledger GraphQL endpoint.
+export const MAX_REQUEST_BODY_BYTES = 5000;
+
+/**
+ * Hard cap on `paginateWithCursorRecovery` page walks — at `STAKES_PAGE_SIZE=50`, 100 pages
+ * = 5,000 stakes/balances per address, well past any realistic wallet. Trips only on a
+ * misbehaving server that keeps reporting `hasNextPage=true`.
+ */
+export const MAX_PAGES = 100;

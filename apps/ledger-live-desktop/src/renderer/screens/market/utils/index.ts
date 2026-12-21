@@ -1,0 +1,43 @@
+import { MarketCurrencyData } from "@ledgerhq/live-common/market/utils/types";
+import { listItemHeight } from "../components/Table";
+import { CryptoCurrency } from "@domain/entity-currency-crypto";
+
+export function getCurrentPage(scrollPosition: number, pageSize: number): number {
+  const size = listItemHeight * pageSize;
+  return Math.floor(scrollPosition / size) + 1;
+}
+
+/** Minimal shape for ramp on/off-ramp checks (full `MarketCurrencyData` is assignable). */
+export type MarketCurrencyRampLedgerIds = Pick<MarketCurrencyData, "ledgerIds">;
+
+export function isAvailableOnBuy(
+  currency: MarketCurrencyRampLedgerIds | null | undefined,
+  isCurrencyAvailable: (currencyId: CryptoCurrency["id"] | string, mode: "onRamp") => boolean,
+) {
+  if (!currency) return false;
+  return currency.ledgerIds.some(lrId => isCurrencyAvailable(lrId, "onRamp"));
+}
+
+export function isAvailableOnSell(
+  currency: MarketCurrencyRampLedgerIds | null | undefined,
+  isCurrencyAvailable: (currencyId: CryptoCurrency["id"] | string, mode: "offRamp") => boolean,
+) {
+  if (!currency) return false;
+  return currency.ledgerIds.some(lrId => isCurrencyAvailable(lrId, "offRamp"));
+}
+
+export function isAvailableOnSwap(
+  currency: MarketCurrencyRampLedgerIds | null | undefined,
+  currenciesForSwapAllSet: Set<string>,
+) {
+  if (!currency) return false;
+  return currency.ledgerIds.some(lrId => currenciesForSwapAllSet.has(lrId));
+}
+
+export function isAvailableOnStake(
+  currency: MarketCurrencyData | null | undefined,
+  getCanStakeCurrency: (currencyId: string) => boolean,
+) {
+  if (!currency) return false;
+  return currency.ledgerIds.some(lrId => getCanStakeCurrency(lrId));
+}

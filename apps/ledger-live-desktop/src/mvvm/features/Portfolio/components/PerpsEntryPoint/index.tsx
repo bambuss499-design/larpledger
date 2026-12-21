@@ -1,0 +1,57 @@
+import React, { useCallback } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+import { Infinite } from "@ledgerhq/lumen-ui-react/symbols";
+import { FeatureToggle } from "@features/platform-feature-flags";
+import {
+  ListItem,
+  ListItemLeading,
+  ListItemContent,
+  ListItemTitle,
+  ListItemTrailing,
+  Button,
+  Subheader,
+  SubheaderRow,
+  SubheaderTitle,
+  Spot,
+} from "@ledgerhq/lumen-ui-react";
+import { track } from "@shared/analytics";
+import { PORTFOLIO_TRACKING_PAGE_NAME } from "LLD/utils/constants";
+
+export const PerpsEntryPoint = () => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const handleClick = useCallback(() => {
+    track("button_clicked", {
+      button: "perps_entry_point",
+      flow: "perps",
+      page: PORTFOLIO_TRACKING_PAGE_NAME,
+    });
+    navigate("/perps");
+  }, [navigate]);
+
+  return (
+    <FeatureToggle featureId="ptxPerpsLiveApp">
+      <div className="flex flex-col gap-12" data-testid="portfolio-perps-entry-point">
+        <Subheader>
+          <SubheaderRow onClick={handleClick} data-testid="portfolio-perps-subheader-row">
+            <SubheaderTitle>{t("portfolio.perpsEntry.title")}</SubheaderTitle>
+          </SubheaderRow>
+        </Subheader>
+        <ListItem onClick={handleClick} className="rounded-md bg-surface">
+          <ListItemLeading>
+            <Spot icon={Infinite} />
+            <ListItemContent>
+              <ListItemTitle>{t("portfolio.perpsEntry.description")}</ListItemTitle>
+            </ListItemContent>
+          </ListItemLeading>
+          <ListItemTrailing>
+            <Button appearance="base" size="sm" onClick={handleClick}>
+              {t("portfolio.perpsEntry.cta")}
+            </Button>
+          </ListItemTrailing>
+        </ListItem>
+      </div>
+    </FeatureToggle>
+  );
+};
