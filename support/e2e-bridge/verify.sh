@@ -11,6 +11,10 @@
 #         balance pushed by the bridge on reconnect).
 set -euo pipefail
 
+# Catch every unhandled failure (set -e) and surface line + command as an
+# annotation — job logs are not readable from the session.
+trap 'echo "::error::[$MODE] died at line $LINENO: $BASH_COMMAND"' ERR
+
 # Each CI step is a fresh shell — make sure the Android tools the boot step
 # installed are reachable here too (adb is what fails with exit 127 otherwise).
 if [ -n "${ANDROID_HOME:-}" ]; then
@@ -241,7 +245,10 @@ check_gates_and_language() {
 
 log "installing $APK"
 adb uninstall "$PKG" >/dev/null 2>&1 || true
-adb install "$APK" >/dev/null
+if ! adb install "$APK" 2>&1 | tee /tmp/adb-install.log; then
+  echo "::error::adb install failed: $(tail -c 400 /tmp/adb-install.log | tr '\n' ' ')"
+  exit 1
+fi
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 
 boot_to_portfolio
@@ -325,7 +332,10 @@ log "bridge up (pid $BRIDGE_PID)"
 # Fresh install for the account phase; the bridge re-sends the fixture account
 # on every connect, which mimics a sync overwriting the balance.
 adb uninstall "$PKG" >/dev/null 2>&1 || true
-adb install "$APK" >/dev/null
+if ! adb install "$APK" 2>&1 | tee /tmp/adb-install2.log; then
+  echo "::error::phase2 adb install failed: $(tail -c 400 /tmp/adb-install2.log | tr '\n' ' ')"
+  exit 1
+fi
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 boot_to_portfolio
 
