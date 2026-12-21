@@ -25,15 +25,22 @@ def main() -> int:
     if NEEDLE not in source:
         print("foojay not present - nothing to do")
         return 0
-    pattern = re.compile(re.escape(NEEDLE) + r'\s*version\s*"[^"]*"')
+    # RN writes it one-lined: plugins { id("...").version("1.0.0") }.
+    # Removing the whole plugins block is safest — a trailing "//" comment
+    # would swallow the closing brace on the same line. An empty plugins
+    # block (or none at all) is valid settings for this project.
+    pattern = re.compile(
+        r"plugins\s*\{[^{}]*" + re.escape(NEEDLE) + r"[^{}]*\}"
+    )
     updated, count = pattern.subn(
-        "// disabled in CI: foojay resolver "
-        "(plugin portal unavailable; JDK preinstalled)",
+        "// foojay toolchain resolver disabled in CI "
+        "(plugin portal unavailable; JDK preinstalled)\n",
         source,
     )
     if count == 0:
-        updated = source.replace(
-            NEEDLE, "// disabled in CI: foojay resolver (JDK preinstalled)"
+        # Fallback: drop just the line that calls the plugin.
+        updated = "".join(
+            line for line in source.splitlines(keepends=True) if NEEDLE not in line
         )
     with open(path, "w") as fh:
         fh.write(updated)
