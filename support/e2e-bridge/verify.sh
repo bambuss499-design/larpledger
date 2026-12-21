@@ -73,6 +73,19 @@ wait_for() { # <grep -E regex over visible strings> <timeout s>
   fail "timeout after ${t}s waiting for /$re/"
 }
 
+wait_absent() { # <regex> — passes once the text is gone (navigation settle)
+  local re="$1" t="${2:-60}" end=$((SECONDS + t))
+  while ((SECONDS < end)); do
+    dump
+    if ! visible_strings | grep -qiE "$re"; then
+      log "absent /$re/"
+      return 0
+    fi
+    sleep 3
+  done
+  fail "still visible after ${t}s: /$re/"
+}
+
 absent() { # <regex> — must NOT be visible
   dump
   if visible_strings | grep -qiE "$1"; then
@@ -268,6 +281,18 @@ wait_sheet_open
 dump
 chip_selected "EUR" || fail "EUR chip selection lost after relaunch"
 log "EUR chip persisted across relaunch"
+
+# Settings surface: same root wrapper, reached through the stock deeplink.
+adb shell am start -a android.intent.action.VIEW -d "ledgerlive://settings" "$PKG" >/dev/null
+wait_for "^settings$" 60
+wait_absent "total balance" 60
+long_press_center
+wait_sheet_open
+dump
+no_forbidden_words
+close_sheet
+log "settings surface: 2s sheet OK"
+
 check_gates_and_language
 close_sheet
 
@@ -352,6 +377,19 @@ crypto_val="$(fiat_of "$CRYPTO_RE")"
 wait_fiat_positive x 'resource-id="[^"]*balance-editor-fiat' 60
 log "override survived relaunch + bridge re-import"
 no_forbidden_words
+close_sheet
+
+# Account-detail surface: stock deeplink keyed on the fixture's freshAddress.
+ADDR="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))[0].data.freshAddress)" "$(dirname "$0")/btc-accounts.json")"
+log "account deeplink address=$ADDR"
+adb shell am start -a android.intent.action.VIEW -d "ledgerlive://account?currency=bitcoin&address=$ADDR" "$PKG" >/dev/null
+wait_absent "total balance" 60
+long_press_center
+wait_sheet_open
+dump
+node_line 'text="bitcoin 1"' >/dev/null || fail "account row missing in the sheet on account detail"
+node_line 'resource-id="[^"]*balance-editor-crypto' | grep -q . || fail "crypto field missing on account detail"
+log "account detail surface: 2s sheet OK"
 close_sheet
 
 log "phase2 complete"
