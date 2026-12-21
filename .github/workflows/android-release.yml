@@ -423,7 +423,20 @@ jobs:
             echo "::error::emulator launcher failed: $(tail -c 400 /tmp/emu-version.log | tr '\n' ' ')"
             exit 1
           fi
-          echo no | "$AVDMANAGER" create avd -n larpledger -k "system-images;android-36;google_apis;x86_64" -d pixel_6 --force
+          # Create the AVD with an explicit ANDROID_AVD_HOME shared with the
+          # emulator below, log avdmanager's output, and verify the .ini —
+          # avdmanager has been observed to exit 0 without writing the AVD
+          # ("Unknown AVD name [larpledger]" at launch).
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          if ! printf 'no\n' | "$AVDMANAGER" create avd -n larpledger -k "system-images;android-36;google_apis;x86_64" -d pixel_6 --force 2>&1 | tee /tmp/avd.log; then
+            echo "::error::avdmanager create failed: $(tail -c 500 /tmp/avd.log | tr '\n' ' ')"
+            exit 1
+          fi
+          if [ ! -f "$ANDROID_AVD_HOME/larpledger.ini" ]; then
+            echo "::error::AVD not created (no larpledger.ini): avdmanager said: $(tail -c 500 /tmp/avd.log | tr '\n' ' ') | dir contents: $(ls -la "$ANDROID_AVD_HOME" 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
           nohup "$EMU" -avd larpledger \
             -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
             -gpu swiftshader_indirect -memory 3072 -cores 2 \
