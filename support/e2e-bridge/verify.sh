@@ -9,7 +9,9 @@
 #         amount, assert the fiat field converts at a live rate, relaunch and
 #         assert the override survives (and still wins over a re-imported
 #         balance pushed by the bridge on reconnect).
-set -euo pipefail
+# No -u (nounset): expansion errors kill bash WITHOUT firing the ERR trap
+# and without any ::error:: output — exactly the silent exit-1 seen in CI.
+set -eo pipefail
 
 # Catch every unhandled failure (set -e) and surface line + command as an
 # annotation — job logs are not readable from the session.
