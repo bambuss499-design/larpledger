@@ -406,12 +406,13 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name avdmanager -type f 2>/dev/null | sort | tail -1)"
           EMU="$ANDROID_HOME/emulator/emulator"
-          QEMU="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           # ubuntu-24.04 runner images lack libpulse.so.0 and friends, which
           # kills qemu-system-x86_64 at startup (this hung wait-for-device on
           # the first attempt). Install the emulator runtime libraries up
-          # front, then verify the qemu binary itself — the launcher ldd looks
-          # clean even when qemu is broken.
+          # front; `emulator -version` is the functional check — it execs
+          # qemu, so it fails loudly if anything is still missing. (Do NOT ldd
+          # the qemu binary directly: its bundled libs resolve through the
+          # launcher's LD_LIBRARY_PATH, so a bare ldd false-positives.)
           sudo apt-get update -qq || true
           for p in libpulse0 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 \
                    libxtst6 libxrandr2 libxext6 libxfixes3 libgl1 libegl1 \
@@ -420,11 +421,6 @@ jobs:
           done
           if ! "$EMU" -version > /tmp/emu-version.log 2>&1; then
             echo "::error::emulator launcher failed: $(tail -c 400 /tmp/emu-version.log | tr '\n' ' ')"
-            exit 1
-          fi
-          QMISSING="$(ldd "$QEMU" 2>/dev/null | grep 'not found' | awk '{print $1}' | tr '\n' ' ' || true)"
-          if [ -n "$QMISSING" ]; then
-            echo "::error::qemu missing shared libraries after install: $QMISSING"
             exit 1
           fi
           echo no | "$AVDMANAGER" create avd -n larpledger -k "system-images;android-36;google_apis;x86_64" -d pixel_6 --force
