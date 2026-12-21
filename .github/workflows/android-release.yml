@@ -141,8 +141,20 @@ jobs:
       - name: Typecheck
         run: |
           set -o pipefail
-          pnpm --filter live-mobile typecheck 2>&1 | tee /tmp/typecheck.log \
-            || { echo "::error::typecheck failed: $(tail -c 2000 /tmp/typecheck.log | tr '\n' ' ')"; exit 1; }
+          pnpm --filter live-mobile typecheck > /tmp/typecheck.log 2>&1 || TYPECHECK_FAILED=1
+          # Full log in the step summary (no annotation size/count limits) plus
+          # the first errors as annotations for quick reading in the Checks UI.
+          {
+            echo "### typecheck output"
+            echo '```'
+            cat /tmp/typecheck.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error TS" /tmp/typecheck.log | head -40 | sed 's/^/::error::/' || true
+          if [ -n "${TYPECHECK_FAILED:-}" ]; then
+            echo "::error::typecheck failed: $(grep -cE 'error TS' /tmp/typecheck.log) errors, see the job summary for the full list"
+            exit 1
+          fi
 
       # Jest resolves workspace packages through their built lib/ outputs, so the
       # library closure has to be compiled before the test suites can run.
