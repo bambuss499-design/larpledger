@@ -49,16 +49,34 @@ jobs:
           working-directory: apps/ledger-live-mobile
           bundler-cache: true
 
-      - name: Set up Android SDK command line tools
-        uses: android-actions/setup-android@v3
-
+      # Failures in job logs are not always readable from every client, so every
+      # risky step mirrors its last output into a GitHub annotation via ::error::.
       - name: Install Android SDK packages (platform 36, build-tools 36.0.0, NDK 28.0.12674087)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.0.12674087"
+          set -o pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::ANDROID_HOME is missing on this runner image"
+            exit 1
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager at $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.0.12674087" 2>&1 | tee /tmp/sdkmanager.log \
+            || { echo "::error::sdkmanager install failed: $(tail -c 1600 /tmp/sdkmanager.log | tr '\n' ' ')"; exit 1; }
 
       - name: Install JS dependencies (same filter as upstream mobile CI)
-        run: pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm
+        run: |
+          set -o pipefail
+          pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm 2>&1 | tee /tmp/pnpmi.log \
+            || { echo "::error::pnpm install failed: $(tail -c 1600 /tmp/pnpmi.log | tr '\n' ' ')"; exit 1; }
 
       - name: Build stock signed release APK (fastlane apk_local -> assembleStagingRelease)
         env:
@@ -66,7 +84,10 @@ jobs:
           ANDROID_KEYSTORE_PASS: staging
           ANDROID_KEY_ALIAS: staging
           ANDROID_KEY_PASS: staging
-        run: pnpm exec nx run live-mobile:android:apk:local
+        run: |
+          set -o pipefail
+          pnpm exec nx run live-mobile:android:apk:local 2>&1 | tee /tmp/build.log \
+            || { echo "::error::APK build failed: $(tail -c 2400 /tmp/build.log | tr '\n' ' ')"; exit 1; }
 
       - name: Collect APK metadata
         run: |
