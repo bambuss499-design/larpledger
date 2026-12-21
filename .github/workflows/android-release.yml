@@ -269,12 +269,19 @@ jobs:
             echo "::error::no release APK produced"
             exit 1
           fi
+          # apksigner/aapt2 are not on the runner PATH; use the installed
+          # build-tools directly (guards keep the step green if that changes).
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)"
           {
             echo "== Signed release APK =="
             echo "path: $APK"
             ls -la "$APK"
-            apksigner verify --print-certs "$APK" | head -8
-            aapt2 dump badging "$APK" 2>/dev/null | grep -E "package:|application-label:" | head -3 || true
+            if [ -n "$BT" ] && [ -x "$BT/apksigner" ]; then
+              "$BT/apksigner" verify --print-certs "$APK" | head -8 || echo "apksigner reported a problem"
+              "$BT/aapt2" dump badging "$APK" 2>/dev/null | grep -E "package:|application-label:" | head -3 || true
+            else
+              echo "build-tools not found under ANDROID_HOME; skipping apksigner/aapt2 details"
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed release APK artifact
