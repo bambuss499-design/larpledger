@@ -232,6 +232,15 @@ jobs:
           pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm 2>&1 | tee /tmp/pnpmi.log \
             || { echo "::error::pnpm install failed: $(tail -c 1600 /tmp/pnpmi.log | tr '\n' ' ')"; exit 1; }
 
+      # gradle runs Metro directly (no nx ^build), and workspace package
+      # outputs (lib/, icons src/) are gitignored generated files — build them
+      # first or the release bundle fails to resolve @ledgerhq/* subpaths.
+      - name: Build workspace libraries (bundle prerequisite)
+        run: |
+          set -o pipefail
+          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+            || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
+
       # The release buildType has no signingConfig, so the stock
       # android.injected.signing.* properties sign it with the self-signed
       # keystore committed at android/app/larpledger.kstr (application id
@@ -271,3 +280,137 @@ jobs:
           path: apps/ledger-live-mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+  emulator-verify:
+    name: Emulator verification (boot, gates, 2s sheet, BTC edit, persistence)
+    needs: signed-release-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mise and project toolchain
+        uses: jdx/mise-action@v2
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Install Android SDK packages (platform 36, build-tools, NDK, emulator, system image)
+        run: |
+          set -o pipefail
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::ANDROID_HOME is missing on this runner image"
+            exit 1
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)"
+          [ -n "$SDKMANAGER" ] || SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager at $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.0.12674087" "emulator" "system-images;android-36;google_apis;x86_64" 2>&1 | tee /tmp/sdkmanager.log \
+            || { echo "::error::sdkmanager install failed: $(tail -c 1600 /tmp/sdkmanager.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Install JS dependencies (same filter as upstream mobile CI)
+        run: |
+          set -o pipefail
+          pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm 2>&1 | tee /tmp/pnpmi.log \
+            || { echo "::error::pnpm install failed: $(tail -c 1600 /tmp/pnpmi.log | tr '\n' ' ')"; exit 1; }
+
+      # Same generated-file prerequisite as the signed job: gradle/Metro needs
+      # the workspace library outputs that nx ^build would otherwise produce.
+      - name: Build workspace libraries (bundle prerequisite)
+        run: |
+          set -o pipefail
+          pnpm exec nx run-many -t build -p "@ledgerhq/*" --exclude "@ledgerhq/dummy-*-app,@ledgerhq/live-cli,@ledgerhq/web-tools,@ledgerhq/wallet-cli" --parallel=6 2>&1 | tee /tmp/buildlibs.log \
+            || { echo "::error::library build failed: $(tail -c 2000 /tmp/buildlibs.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Download signed release APK (phase 1 target)
+        uses: actions/download-artifact@v4
+        with:
+          name: ledger-live-android-signed-release
+          path: /tmp/signed-apk
+
+      # Same build as signed-release-apk, but with the stock e2e bridge client
+      # enabled (E2E=1 in .env.android.e2everify, real prod APIs — no MOCK) so a
+      # fixture Bitcoin account can be seeded over the bridge for phase 2.
+      - name: Build bridge-enabled verification APK (ENVFILE=.env.android.e2everify)
+        run: |
+          set -o pipefail
+          cd apps/ledger-live-mobile/android
+          ENVFILE=.env.android.e2everify ./gradlew clean generateCodegenArtifactsFromSchema assembleRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/apps/ledger-live-mobile/android/app/larpledger.kstr" \
+            -Pandroid.injected.signing.store.password="larpledger" \
+            -Pandroid.injected.signing.key.alias="larpledger" \
+            -Pandroid.injected.signing.key.password="larpledger" \
+            2>&1 | tee /tmp/build-e2everify.log \
+            || { echo "::error::verification APK build failed: $(tail -c 2400 /tmp/build-e2everify.log | tr '\n' ' ')"; exit 1; }
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Boot headless emulator
+        run: |
+          set -o pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name avdmanager -type f 2>/dev/null | sort | tail -1)"
+          echo no | "$AVDMANAGER" create avd -n larpledger -k "system-images;android-36;google_apis;x86_64" -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd larpledger \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 3072 -cores 2 \
+            > /tmp/emulator.log 2>&1 &
+          adb wait-for-device
+          for _ in $(seq 1 140); do
+            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
+            sleep 3
+          done
+          if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; then
+            echo "::error::emulator did not finish booting"
+            tail -50 /tmp/emulator.log
+            exit 1
+          fi
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          echo "emulator booted"
+
+      - name: "Phase 1: delivered signed APK — boot to portfolio, gates, long-press sheet, chip persistence"
+        run: |
+          APK="$(find /tmp/signed-apk -name '*.apk' | head -1)"
+          [ -n "$APK" ] || { echo "::error::signed APK artifact missing"; exit 1; }
+          bash support/e2e-bridge/verify.sh phase1 "$APK"
+
+      - name: "Phase 2: bridge-seeded BTC account — edit amount, live fiat, relaunch persistence"
+        run: |
+          APK="$(find apps/ledger-live-mobile/android/app/build/outputs/apk/release -name '*.apk' | head -1)"
+          [ -n "$APK" ] || { echo "::error::verification APK missing"; exit 1; }
+          bash support/e2e-bridge/verify.sh phase2 "$APK"
+
+      - name: Collect emulator diagnostics
+        if: always()
+        run: |
+          mkdir -p /tmp/verify-logs
+          adb logcat -d > /tmp/verify-logs/logcat.txt 2>/dev/null || true
+          cp /tmp/ui*.xml /tmp/verify-logs/ 2>/dev/null || true
+          cp /tmp/bridge.log /tmp/verify-logs/ 2>/dev/null || true
+          cp /tmp/emulator.log /tmp/verify-logs/ 2>/dev/null || true
+          cp /tmp/build-e2everify.log /tmp/verify-logs/ 2>/dev/null || true
+
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-verification-logs
+          path: /tmp/verify-logs
+          if-no-files-found: warn
+          retention-days: 14

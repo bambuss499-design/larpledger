@@ -1,0 +1,175 @@
+[
+  {
+    "data": {
+      "id": "mock:1:bitcoin:larpledger-btc-seed:",
+      "seedIdentifier": "mock",
+      "used": true,
+      "derivationMode": "",
+      "index": 1,
+      "freshAddress": "1Vbf2iKJKBgdLYbRQzGPJM8wGNbBB",
+      "freshAddressPath": "44'/0'/0'/0/0",
+      "blockHeight": 185623,
+      "creationDate": "2026-12-20T08:44:57.662Z",
+      "operationsCount": 6,
+      "operations": [
+        {
+          "id": "mock_op_0_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "EF24FA8D77B61BEA59DB9F2A7CFC93C8D87ABB043C0BC7F51F5D6B2F1994A1E0",
+          "type": "OUT",
+          "senders": [
+            "1rFEwFLJrm3NJChgbXpyUSUzaFz14"
+          ],
+          "recipients": [
+            "1jkijrht6jQgHQP4P8L5hNTXo2GjAX"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "B269C3C54B128B2D4B46019382B78398423D524B2E5FC818AD6F67B03EC0991E",
+          "blockHeight": 185610,
+          "extra": {},
+          "date": "2026-12-21T00:13:27.193Z",
+          "value": "178349",
+          "fee": "1783"
+        },
+        {
+          "id": "mock_op_1_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "F2C43BA9592A5CE89135089D16CC474F15D655F107441492CC3CCF43903F51C6",
+          "type": "IN",
+          "senders": [
+            "1Qb6c1jtFn5cNvV3JSv2icBhUSqKxT"
+          ],
+          "recipients": [
+            "1QPFMfp74BeRvLbXEfzBDtVjgGBKC"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "7171ED6BB63799930F0987EA3CDE48DC57BBAF3F623DAB8CDD22BD906B9396F3",
+          "blockHeight": 185590,
+          "extra": {},
+          "date": "2026-12-20T19:17:20.586Z",
+          "value": "1740784",
+          "fee": "17408"
+        },
+        {
+          "id": "mock_op_2_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "C93C9572FE790E174EC612AA0695BABF696205F0D6C77730BB4BF920EEFE1859",
+          "type": "IN",
+          "senders": [
+            "1XeVpbzbD89z8U52oj5BzuX89rvA8"
+          ],
+          "recipients": [
+            "1uAD94qKtG1fwzSBAdzMWfNeoChYDd5h"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "5910E1E3F81F3FE774E46A114531A41FDA81A93950E60B60A59C9187E69CA5F6",
+          "blockHeight": 185590,
+          "extra": {},
+          "date": "2026-12-20T19:08:01.814Z",
+          "value": "946084",
+          "fee": "9461"
+        },
+        {
+          "id": "mock_op_3_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "1310E08B263A078259AC8F32D0C659B099095CE11204094426B062F81CCA96B9",
+          "type": "IN",
+          "senders": [
+            "1D54NbsJsoGLr9qB1D6WYuoKGbMP3cvjS"
+          ],
+          "recipients": [
+            "1KyF1hVFSC42jBvy6LG9E2xXYJxzVYv"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "11308064B2AD4A058574B9D1B8706DB18536EFCF248E78AD312074CAC787201B",
+          "blockHeight": 185572,
+          "extra": {},
+          "date": "2026-12-20T14:36:29.409Z",
+          "value": "1811138",
+          "fee": "18111"
+        },
+        {
+          "id": "mock_op_4_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "08BD4DBF27DE9CF9D862DEF30379442D5CF4D44DB03E902F35E01F7982983D3D",
+          "type": "OUT",
+          "senders": [
+            "1TN63vB3XPcUMFY7rg4kWwBwPq18T1cBdX"
+          ],
+          "recipients": [
+            "1fCjqXBupFNeoxy12U3cgM9RD9SsiF7S"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "C59C49FFFBFC4CBE5252CDB7C7C5B601119973BCBA6B797D403D9A56A7C57418",
+          "blockHeight": 185557,
+          "extra": {},
+          "date": "2026-12-20T11:02:55.885Z",
+          "value": "212020",
+          "fee": "2120"
+        },
+        {
+          "id": "mock_op_5_mock:1:bitcoin:larpledger-btc-seed:",
+          "hash": "327FF166F5E990836685E21A0C71F240C0F3D5E093DFED0A7AB7EBB34F3F9BB3",
+          "type": "IN",
+          "senders": [
+            "1bY4VvJGD4kMpz86eVZhUct2Mzjryf"
+          ],
+          "recipients": [
+            "1sZUdLUpy73F11wDeEWopdjt15Fwt4PP"
+          ],
+          "accountId": "mock:1:bitcoin:larpledger-btc-seed:",
+          "blockHash": "50E8D952CCFA3AA1433A70E1C2132E676D8D9316DF41259617F75A092C6848D0",
+          "blockHeight": 185548,
+          "extra": {},
+          "date": "2026-12-20T08:44:57.662Z",
+          "value": "5552361",
+          "fee": "55524"
+        }
+      ],
+      "pendingOperations": [],
+      "currencyId": "bitcoin",
+      "balance": "9659998",
+      "spendableBalance": "9659998",
+      "balanceHistoryCache": {
+        "HOUR": {
+          "latestDate": 1797822000000,
+          "balances": [
+            0,
+            [
+              5552361,
+              3
+            ],
+            [
+              5340341,
+              3
+            ],
+            [
+              7151479,
+              5
+            ],
+            [
+              9838347,
+              5
+            ],
+            [
+              9659998,
+              3
+            ]
+          ]
+        },
+        "DAY": {
+          "latestDate": 1797811200000,
+          "balances": [
+            0,
+            9838347
+          ]
+        },
+        "WEEK": {
+          "latestDate": 1797724800000,
+          "balances": [
+            0
+          ]
+        }
+      },
+      "xpub": "1B40E12D1ACFA06B446A22D0A92E9E41CABFB0C09DDD3FF9C75589E0C3D0BBFE",
+      "swapHistory": [],
+      "name": "Bitcoin 1"
+    },
+    "version": 2
+  }
+]
