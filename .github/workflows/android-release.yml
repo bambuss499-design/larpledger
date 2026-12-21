@@ -1,0 +1,85 @@
+name: android-release
+
+# Stock Ledger Live mobile release build.
+# Reproduces the upstream external mobile CI flow (tools/actions are not used
+# so this workflow stays self-contained): mise toolchain -> JDK 17 -> Ruby ->
+# Android SDK/NDK -> pnpm install -> fastlane apk_local -> assembleStagingRelease.
+# The APK is signed with the staging keystore committed at
+# apps/ledger-live-mobile/android/app/staging.kstr.
+
+on:
+  push:
+    branches:
+      - "arena/**"
+      - custom
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  stock-release-apk:
+    name: Stock release APK (assembleStagingRelease)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      NODE_OPTIONS: "--max-old-space-size=7168"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Installs node + pnpm (and the rest of the locked tools) from mise.toml / mise.lock.
+      - name: Install mise and project toolchain
+        uses: jdx/mise-action@v2
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3.0"
+          working-directory: apps/ledger-live-mobile
+          bundler-cache: true
+
+      - name: Set up Android SDK command line tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages (platform 36, build-tools 36.0.0, NDK 28.0.12674087)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.0.12674087"
+
+      - name: Install JS dependencies (same filter as upstream mobile CI)
+        run: pnpm i --filter="live-mobile..." --filter="ledger-live" --frozen-lockfile --unsafe-perm
+
+      - name: Build stock signed release APK (fastlane apk_local -> assembleStagingRelease)
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/apps/ledger-live-mobile/android/app/staging.kstr
+          ANDROID_KEYSTORE_PASS: staging
+          ANDROID_KEY_ALIAS: staging
+          ANDROID_KEY_PASS: staging
+        run: pnpm exec nx run live-mobile:android:apk:local
+
+      - name: Collect APK metadata
+        run: |
+          echo "== APK outputs ==" | tee -a "$GITHUB_STEP_SUMMARY"
+          find apps/ledger-live-mobile/android/app/build/outputs/apk -name "*.apk" -printf "%p  (%s bytes)\n" | tee -a "$GITHUB_STEP_SUMMARY"
+          for apk in $(find apps/ledger-live-mobile/android/app/build/outputs/apk -name "*.apk"); do
+            apksigner verify --print-certs "$apk" | head -3 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledger-live-android-stock-release
+          path: apps/ledger-live-mobile/android/app/build/outputs/apk/stagingRelease
+          if-no-files-found: error
+          retention-days: 30
