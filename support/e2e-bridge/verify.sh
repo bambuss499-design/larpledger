@@ -35,7 +35,8 @@ APK="${2:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
 log() { echo "[verify:$MODE] $*"; }
 
 # Failure diagnostics: which window is focused, is the app process alive,
-# what does logcat say, and which package owns the dumped UI nodes.
+# what does logcat say (FULL buffer — ReactNativeJS lines from minutes ago
+# scroll out of a -t 300 tail), and what the dumped tree actually contains.
 diag() {
   echo "--- diag ---"
   adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -3 | sed 's/^/focus: /' || true
@@ -44,8 +45,11 @@ diag() {
   else
     echo "app process: ABSENT"
   fi
-  adb logcat -d -t 300 2>/dev/null | grep -iE 'FATAL EXCEPTION|AndroidRuntime|Process: com.ledger.live|ReactNativeJS|Hermes' | tail -25 | sed 's/^/logcat: /' || true
+  adb logcat -d 2>/dev/null | grep -iE 'FATAL EXCEPTION|ReactNativeJS|Hermes|com\.ledger\.live' | tail -40 | sed 's/^/logcat: /' || true
   grep -oE 'package="[^"]*"' "$UI" 2>/dev/null | sort -u | sed 's/^/dump-pkg: /' || true
+  echo "dump-nodes: $(grep -oE '<node ' "$UI" 2>/dev/null | wc -l)"
+  head -c 700 "$UI" 2>/dev/null | tr '\n' ' ' | sed 's/^/dump-raw: /'
+  echo ""
   echo "--- end diag ---"
 }
 
