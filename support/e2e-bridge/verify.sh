@@ -45,11 +45,11 @@ diag() {
   else
     echo "app process: ABSENT"
   fi
-  adb logcat -d 2>/dev/null | grep -iE 'FATAL EXCEPTION|ReactNativeJS|Hermes|com\.ledger\.live' | tail -40 | sed 's/^/logcat: /' || true
+  adb logcat -d 2>/dev/null | grep -E 'ReactNativeJS|FATAL EXCEPTION|ReactNative:|createReactContextInBackground' | grep -v AccessibilityNodeInfoDumper | tail -40 | sed 's/^/logcat: /' || true
   grep -oE 'package="[^"]*"' "$UI" 2>/dev/null | sort -u | sed 's/^/dump-pkg: /' || true
   echo "dump-nodes: $(grep -oE '<node ' "$UI" 2>/dev/null | wc -l)"
-  head -c 700 "$UI" 2>/dev/null | tr '\n' ' ' | sed 's/^/dump-raw: /'
-  echo ""
+  echo "classes: $(grep -oE 'class="[^"]*"' "$UI" 2>/dev/null | sort | uniq -c | sort -rn | head -8 | tr '\n' ';')"
+  echo "non-empty-texts: $(grep -oE 'text="[^"]+"' "$UI" 2>/dev/null | grep -v 'text=""' | head -10 | tr '\n' ';')"
   echo "--- end diag ---"
 }
 
@@ -60,6 +60,7 @@ fail() {
   echo "::error::[$MODE] diag: $d"
   adb shell uiautomator dump /sdcard/ui-fail.xml >/dev/null 2>&1 || true
   adb pull /sdcard/ui-fail.xml "/tmp/ui-${MODE}-fail.xml" >/dev/null 2>&1 || true
+  adb exec-out screencap -p > "/tmp/${MODE}-fail-screen.png" 2>/dev/null || true
   exit 1
 }
 

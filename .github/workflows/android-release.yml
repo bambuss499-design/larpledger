@@ -510,6 +510,7 @@ jobs:
           mkdir -p /tmp/verify-logs
           adb logcat -d > /tmp/verify-logs/logcat.txt 2>/dev/null || true
           cp /tmp/ui*.xml /tmp/verify-logs/ 2>/dev/null || true
+          cp /tmp/*-screen.png /tmp/verify-logs/ 2>/dev/null || true
           cp /tmp/bridge.log /tmp/verify-logs/ 2>/dev/null || true
           cp /tmp/emulator.log /tmp/verify-logs/ 2>/dev/null || true
           cp /tmp/build-e2everify.log /tmp/verify-logs/ 2>/dev/null || true
