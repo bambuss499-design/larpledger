@@ -33,8 +33,27 @@ MODE="${1:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
 APK="${2:?usage: verify.sh phase1|phase2 <apk-or-dir>}"
 
 log() { echo "[verify:$MODE] $*"; }
+
+# Failure diagnostics: which window is focused, is the app process alive,
+# what does logcat say, and which package owns the dumped UI nodes.
+diag() {
+  echo "--- diag ---"
+  adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -3 | sed 's/^/focus: /' || true
+  if adb shell pidof "$PKG" >/dev/null 2>&1; then
+    echo "app process: ALIVE pid=$(adb shell pidof "$PKG" | tr -d '\r')"
+  else
+    echo "app process: ABSENT"
+  fi
+  adb logcat -d -t 300 2>/dev/null | grep -iE 'FATAL EXCEPTION|AndroidRuntime|Process: com.ledger.live|ReactNativeJS|Hermes' | tail -25 | sed 's/^/logcat: /' || true
+  grep -oE 'package="[^"]*"' "$UI" 2>/dev/null | sort -u | sed 's/^/dump-pkg: /' || true
+  echo "--- end diag ---"
+}
+
 fail() {
+  local d
+  d="$(diag 2>/dev/null | tr '\n' '|' | tail -c 3400)"
   echo "::error::[$MODE] $*"
+  echo "::error::[$MODE] diag: $d"
   adb shell uiautomator dump /sdcard/ui-fail.xml >/dev/null 2>&1 || true
   adb pull /sdcard/ui-fail.xml "/tmp/ui-${MODE}-fail.xml" >/dev/null 2>&1 || true
   exit 1
